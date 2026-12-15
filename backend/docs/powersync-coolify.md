@@ -1,0 +1,178 @@
+# PowerSync on Coolify — production runbook
+
+The BizSawa API is already deployed as a Coolify resource. The mobile app also
+needs a reachable PowerSync service. This runbook deploys PowerSync as a
+separate Coolify **Docker Compose** resource, using the Coolify/Compose Postgres
+as both the replication source and bucket-storage host.
+
+Files:
+
+- `backend/docker-compose.powersync.yml` — PowerSync + one-shot Postgres bootstrap.
+- `backend/.env.powersync.prod.example` — environment template.
+- `backend/powersync/service.prod.yaml` — PowerSync service config (`kid: powersync-prod`).
+- `backend/powersync/sync-config.yaml` — sync rules (role-scoped).
+- `backend/scripts/powersync-init.sql` — creates the replication role, publication and storage DB.
+
+## 0. Prerequisites
+
+- A Postgres server you control (Coolify/Compose Postgres is fine). It must allow:
+  - `wal_level=logical`
+  - at least one replication slot and WAL sender
+  - a superuser/owner connection for the one-shot bootstrap
+- The API and PowerSync will share one HS256 key. Generate it once and use the
+  same value in both places.
+- A public HTTPS hostname for PowerSync (for example
+  `sync-bizsawa.chrismwiti.me`). Devices connect to this URL directly.
+
+## 1. Enable logical replication
+
+On the Coolify Postgres service, add these server options (or equivalent
+managed-Postgres setting):
+
+```
+-c wal_level=logical
+-c max_wal_senders=10
+-c max_replication_slots=10
+```
+
+Restart the database. Verify:
+
+```sql
+SHOW wal_level; -- must be logical
+```
+
+This is a database restart. Schedule it; it is the only step that can briefly
+interrupt the existing API.
+
+If the provider does not allow `wal_level=logical`, use a managed Postgres that
+does or a dedicated Postgres for PowerSync. PowerSync cannot work without it.
+
+## 2. Generate secrets
+
+```bash
+# API <-> PowerSync shared HS256 key (base64url, no padding)
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+
+# PowerSync admin API token
+openssl rand -hex 32
+
+# Replication role password
+openssl rand -hex 24
+```
+
+Keep the JWT key out of git. The API and PowerSync must use the **same** value.
+
+## 3. Deploy the PowerSync Compose resource
+
+1. In Coolify, create a new resource from `backend/docker-compose.powersync.yml`
+   (same repository/branch you deploy for production).
+2. Copy `backend/.env.powersync.prod.example` into the resource environment and
+   fill it in:
+   - `POWERSYNC_DB_HOST` / port / name: the Coolify Postgres endpoint.
+   - `POWERSYNC_DB_ADMIN_USER` / password: superuser/owner used only by the
+     bootstrap.
+   - `POWERSYNC_DB_USER=powersync_role` and its password: read-only replication
+     role created by the bootstrap.
+   - `POWERSYNC_STORAGE_HOST`: normally the same Postgres host.
+   - `POWERSYNC_STORAGE_USER` / password: an account with full access to the
+     `powersync_storage` database (the admin user works on Compose/Coolify).
+   - `POWERSYNC_JWT_SIGNING_KEY`: the shared key from step 2.
+   - `POWERSYNC_API_TOKEN`: the admin token from step 2.
+   - `POWERSYNC_IMAGE_TAG=1.28.3` (pin it; do not use `latest`).
+3. Add a Coolify domain for the `powersync` service on container port `8080`
+   and enable HTTPS. Set the API's `POWERSYNC_URL` to that `https://` URL.
+4. If the database hostname is only resolvable on an internal Docker network,
+   attach this Compose resource to the Postgres network in Coolify (Network
+   tab) and use the Postgres container/service name as `POWERSYNC_DB_HOST`.
+5. Deploy. `powersync-init` runs once per deploy and must exit successfully
+   before `powersync` starts. Check its logs for:
+
+   ```
+   wal_level = logical
+   powersync | powersync_role | t | t
+   powersync_storage
+   ```
+
+   The bootstrap is idempotent; it refreshes the replication role password and
+   only creates the publication/database when missing.
+
+## 4. Configure the API resource
+
+Add/update these variables on the **API** Coolify resource, then redeploy it:
+
+```env
+POWERSYNC_URL=https://sync-bizsawa.chrismwiti.me
+POWERSYNC_JWT_SIGNING_KEY=<same base64url key as PS_JWT_SIGNING_KEY>
+POWERSYNC_JWT_KEY_ID=powersync-prod
+POWERSYNC_JWT_ISSUER=bizsawa
+POWERSYNC_JWT_AUDIENCE=powersync
+POWERSYNC_JWT_TTL=15m
+
+# Minimum-version gate (public GET /api/v1/app-config)
+APP_MIN_SUPPORTED_VERSION=1.4.0
+APP_LATEST_VERSION=1.4.0
+APP_STORE_URL=https://play.google.com/store/apps/details?id=com.bizsawa.mobile
+APP_UPDATE_MESSAGE=Please update BizSawa to continue.
+```
+
+`POWERSYNC_JWT_KEY_ID` must be `powersync-prod`; the default `powersync-dev`
+only matches the development service config. Do not reuse development keys.
+
+## 5. Verify before releasing the app
+
+```bash
+# PowerSync process is up
+curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness
+
+# API is serving the public client policy
+curl -fsS https://api.bizsawa.chrismwiti.me/api/v1/app-config
+
+# Token endpoint (replace with a real user access token)
+curl -fsS -X POST https://api.bizsawa.chrismwiti.me/api/v1/powersync/token \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "X-Business-ID: $BUSINESS_ID"
+```
+
+The token response must contain a reachable `powersync_url` and a JWT whose
+payload includes `business_id` and `role`.
+
+Database checks:
+
+```sql
+SHOW wal_level;
+SELECT pubname, puballtables FROM pg_publication WHERE pubname = 'powersync';
+SELECT rolname, rolreplication, rolbypassrls FROM pg_roles WHERE rolname = 'powersync_role';
+SELECT datname FROM pg_database WHERE datname = 'powersync_storage';
+```
+
+## 6. Mobile release / forcing the old app out
+
+`mobile/app.json` is bumped to `1.4.0` / Android `versionCode 5` for the
+PowerSync build.
+
+- New builds include the version gate (`mobile/components/VersionGate.tsx`) and
+  will block themselves once `APP_MIN_SUPPORTED_VERSION` is above their version.
+- The existing Watermelon build does **not** contain the gate, so it cannot be
+  blocked by `/app-config`. Make the 1.4.0 store release mandatory (Play Store
+  staged rollout / update requirement) and communicate it to users.
+- The backend now rejects `payment_commands` uploads. The old app creates those
+  locally for offline M-Pesa, so old-app offline payments will fail after the
+  API deploy. Release 1.4.0 at the same time; do not leave a long gap.
+- Optional extra: publish a separate OTA hotfix from `main` to the 1.3.0
+  runtime that only adds a blocking update screen. That is a separate branch and
+  cannot guarantee delivery (users may choose “Later”), so the store update
+  remains the reliable force.
+
+## 7. Operations and rollback
+
+- Back up `powersync_storage` together with the main database; it holds sync
+  bucket state.
+- Keep one PowerSync replica. It can be restarted safely; clients reconnect and
+  re-sync.
+- JWT rotation: update `POWERSYNC_JWT_SIGNING_KEY` / `PS_JWT_SIGNING_KEY` on both
+  services, restart both. Existing tokens expire within `POWERSYNC_JWT_TTL`.
+- Rollback: use Coolify's previous API deployment. PowerSync can stay running;
+  if the API is rolled back to a build without PowerSync routes, the new app
+  cannot sync. Do not roll back the API after 1.4.0 ships without a mobile
+  rollback plan.
+- Never set `POWERSYNC_IMAGE_TAG=latest` or reuse the dev JWT key in production.
