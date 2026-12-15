@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@powersync/react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,7 +12,6 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useChat, type UIMessage } from '@tanstack/ai-react'
-import { Q } from '@nozbe/watermelondb'
 import { Bot, Mic, MicOff, Send, User } from 'lucide-react-native'
 import Toast from 'react-native-toast-message'
 
@@ -24,13 +24,9 @@ import type {
 } from '../../assistant/types'
 import { createAssistantConnection } from '../../assistant/connection'
 import { createPowerSyncStore } from '../../assistant/powerSyncStore'
-import { createWatermelonStore } from '../../assistant/watermelonStore'
-import { createWatermelonChatPersistence } from '../../assistant/persistence'
+import { createPowerSyncChatPersistence } from '../../assistant/persistence'
 import { getAssistantThreadId } from '../../assistant/thread'
 import { useBusinessContext } from '../../contexts/BusinessContext'
-import { database } from '../../db/database'
-import { getPowerSyncDatabase } from '../../sync/powersync'
-import { isPowerSyncEnabledForPlatform } from '../../sync/powersync/config'
 import { CoachMessageMarkdown } from '../CoachMessageMarkdown'
 import { AssistantCards } from './AssistantCards'
 
@@ -172,38 +168,19 @@ export function CoachPanel() {
     }
   }, [activeBusinessId])
 
+  const productNamesQuery = useQuery<any>(
+    `SELECT id, name FROM products WHERE business_id = ? AND deleted_at IS NULL`,
+    [activeBusinessId],
+  )
+
   useEffect(() => {
     if (!activeBusinessId) {
       setProductNames({})
       return
     }
-
-    let cancelled = false
-    ;(async () => {
-      try {
-        let rows: any[]
-        if (isPowerSyncEnabledForPlatform()) {
-          const db = getPowerSyncDatabase()
-          rows = await db.getAll(
-            'SELECT id, name FROM products WHERE business_id = ? AND deleted_at IS NULL',
-            [activeBusinessId],
-          )
-        } else {
-          rows = await database
-            .get('products')
-            .query(Q.where('business_id', activeBusinessId))
-            .fetch()
-        }
-        if (cancelled) return
-        setProductNames(Object.fromEntries(rows.map((row) => [row.id, row.name])))
-      } catch {
-        if (!cancelled) setProductNames({})
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [activeBusinessId])
+    const rows = productNamesQuery.data || []
+    setProductNames(Object.fromEntries(rows.map((row) => [row.id, row.name])))
+  }, [activeBusinessId, productNamesQuery.data])
 
   const connection = useMemo(
     () => createAssistantConnection(() => languageRef.current),
@@ -212,7 +189,7 @@ export function CoachPanel() {
   const persistence = useMemo(
     () =>
       activeBusinessId
-        ? createWatermelonChatPersistence(activeBusinessId)
+        ? createPowerSyncChatPersistence(activeBusinessId)
         : undefined,
     [activeBusinessId],
   )
@@ -245,9 +222,7 @@ export function CoachPanel() {
   const store = useMemo(
     () =>
       activeBusinessId
-        ? isPowerSyncEnabledForPlatform()
-          ? createPowerSyncStore(activeBusinessId)
-          : createWatermelonStore(database, activeBusinessId)
+        ? createPowerSyncStore(activeBusinessId)
         : null,
     [activeBusinessId],
   )

@@ -35,8 +35,6 @@
     "@expo-google-fonts/geist": "^0.4.2",
     "@expo-google-fonts/geist-mono": "^0.4.3",
     "@lottiefiles/dotlottie-react": "^0.20.0",
-    "@morrowdigital/watermelondb-expo-plugin": "^2.4.0-beta.0",
-    "@nozbe/watermelondb": "^0.28.0",
     "@op-engineering/op-sqlite": "18.2.5",
     "@powersync/common": "2.5.0",
     "@powersync/react": "2.2.1",
@@ -115,7 +113,6 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "@types/react": "~19.1.0",
-    "@nozbe/with-observables": "^1.6.0",
     "expo-crypto": "~15.0.9",
     "expo-auth-session": "~7.0.11",
     "expo-web-browser": "~15.0.11"

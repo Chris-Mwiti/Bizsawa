@@ -81,12 +81,6 @@
           }
         }
       ],
-      [
-        "@morrowdigital/watermelondb-expo-plugin",
-        {
-          "disableJsi": false
-        }
-      ],
       "expo-sqlite",
       "expo-secure-store",
   "bizsawa-sms-capture/app.plugin.js",

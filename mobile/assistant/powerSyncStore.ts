@@ -15,7 +15,6 @@ import {
   buildSalesSummary,
 } from './aggregate'
 import { getPowerSyncDatabase } from '../sync/powersync'
-import { isPowerSyncEnabledForPlatform } from '../sync/powersync/config'
 
 function isoFrom(value: string | undefined, fallbackMs: number): string {
   if (!value) return new Date(fallbackMs).toISOString()
@@ -65,9 +64,6 @@ function rowMs(row: any, key: string): number | null {
 
 export function createPowerSyncStore(businessId: string): AssistantStore {
   const db = getPowerSyncDatabase()
-  if (!isPowerSyncEnabledForPlatform()) {
-    throw new Error('PowerSync is not enabled')
-  }
 
   async function fetchSales(fromMs: number, toMs: number): Promise<any[]> {
     const rows: any[] = await db.getAll(

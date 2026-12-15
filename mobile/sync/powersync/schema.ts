@@ -289,11 +289,34 @@ export const taxRules = new Table(
   { indexes: { tax_rules_business: ['business_id'] } },
 )
 
+// Local-only conflict log — records explicit version mismatches returned by
+// POST /sync/push so the UI can show / resolve them without WatermelonDB.
+export const conflicts = new Table(
+  {
+    table_name: column.text,
+    record_id: column.text,
+    client_payload: column.text,
+    server_payload: column.text,
+    client_version: column.integer,
+    server_version: column.integer,
+    client_device_id: column.text,
+    server_device_id: column.text,
+    resolution: column.text,
+    resolved_at: column.text,
+    created_at: column.text,
+  },
+  {
+    indexes: {
+      conflicts_record: ['table_name', 'record_id'],
+    },
+    localOnly: true,
+  },
+)
+
 // Local-only table — not part of the sync protocol. Chat transcripts stay on
 // the device and are scoped by business.
 export const assistantThreads = new Table(
   {
-    id: column.text,
     business_id: column.text,
     thread_id: column.text,
     state: column.text,
@@ -324,6 +347,7 @@ export const AppSchema = new Schema({
   payment_commands: paymentCommands,
   tax_rules: taxRules,
   assistant_threads: assistantThreads,
+  conflicts,
 })
 
 export type Database = (typeof AppSchema)['types']

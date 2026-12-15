@@ -1,6 +1,5 @@
 import { usePowerSyncOrNull, useQuery, useStatusOrNull } from '@powersync/react'
 import { toNumber } from '../../lib/api-dtos'
-import { isPowerSyncEnabledForPlatform } from '../../sync/powersync/config'
 import type { Product } from './useProducts'
 
 interface ProductRow {
@@ -114,7 +113,7 @@ export function usePowerSyncProducts(businessId: string) {
   })
 
   return {
-    enabled: isPowerSyncEnabledForPlatform() && !!db,
+    enabled: !!db,
     hasSynced: status?.hasSynced === true,
     isLoading:
       productsQuery.isLoading ||

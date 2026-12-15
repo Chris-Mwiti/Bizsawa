@@ -29,9 +29,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform)
 }
 
-// Never watch native build outputs: watermelondb's android-jsi .cxx trees
-// alone contain tens of thousands of files and exhaust the kernel's
-// inotify budget (ENOSPC: file watchers limit), killing `android:lan`.
+// Never watch native build outputs: generated .cxx trees alone contain tens
+// of thousands of files and exhaust the kernel's inotify budget
+// (ENOSPC: file watchers limit), killing `android:lan`.
 // NOTE: blockList must stay a single RegExp — Metro refuses to combine an
 // array of RegExps whose flags differ from Expo's pre-combined default.
 const extraIgnoreSources = [

@@ -6,7 +6,6 @@ import { useBusinessContext } from '../../contexts/BusinessContext'
 import { ApiPowerSyncConnector } from './connector'
 import { isPowerSyncEnabledForPlatform } from './config'
 import { getPowerSyncDatabase } from './database'
-import { migrateWatermelonToPowerSync } from './migrate'
 
 export function PowerSyncProvider({ children }: { children: ReactNode }) {
   const enabled = isPowerSyncEnabledForPlatform()
@@ -15,30 +14,6 @@ export function PowerSyncProvider({ children }: { children: ReactNode }) {
   const [database, setDatabase] = useState<CommonPowerSyncDatabase | null>(null)
   const databaseRef = useRef<CommonPowerSyncDatabase | null>(null)
   const lastBusinessIdRef = useRef<string | null>(null)
-  const [migrationReady, setMigrationReady] = useState(false)
-
-  useEffect(() => {
-    if (!enabled) {
-      setMigrationReady(false)
-      return
-    }
-    if (authLoading) return
-    if (!isAuthenticated) {
-      setMigrationReady(false)
-      return
-    }
-
-    let cancelled = false
-    ;(async () => {
-      try {
-        await migrateWatermelonToPowerSync()
-      } catch {}
-      if (!cancelled) setMigrationReady(true)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [enabled, authLoading, isAuthenticated])
 
   useEffect(() => {
     if (!enabled) {
@@ -56,10 +31,6 @@ export function PowerSyncProvider({ children }: { children: ReactNode }) {
     }
 
     if (!activeBusinessId) return
-
-    // Migration (if any pending WatermelonDB rows) runs before connect so local
-    // changes upload first; PowerSync then downloads canonical server state.
-    if (!migrationReady) return
 
     const db = databaseRef.current ?? getPowerSyncDatabase()
     databaseRef.current = db
@@ -90,7 +61,7 @@ export function PowerSyncProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [enabled, authLoading, isAuthenticated, activeBusinessId, migrationReady])
+  }, [enabled, authLoading, isAuthenticated, activeBusinessId])
 
   useEffect(() => {
     return () => {

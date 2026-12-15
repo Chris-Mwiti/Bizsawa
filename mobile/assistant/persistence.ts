@@ -4,7 +4,6 @@ import type {
   ChatPersistedState,
 } from '@tanstack/ai-react'
 import { getPowerSyncDatabase } from '../sync/powersync'
-import { isPowerSyncEnabledForPlatform } from '../sync/powersync/config'
 
 function reviveState(raw: string): ChatPersistedState | null {
   try {
@@ -29,13 +28,12 @@ function reviveState(raw: string): ChatPersistedState | null {
   }
 }
 
-export function createWatermelonChatPersistence(
+export function createPowerSyncChatPersistence(
   businessId: string,
 ): ChatClientPersistence {
   const db = getPowerSyncDatabase()
 
   async function findState(threadId: string): Promise<string | null> {
-    if (!isPowerSyncEnabledForPlatform()) return null
     const rows: any[] = await db.getAll(
       'SELECT state FROM assistant_threads WHERE business_id = ? AND thread_id = ?',
       [businessId, threadId],
@@ -55,7 +53,6 @@ export function createWatermelonChatPersistence(
 
     async setItem(threadId, state) {
       try {
-        if (!isPowerSyncEnabledForPlatform()) return
         const serialized = JSON.stringify(state)
         const now = Date.now()
         const existing = await findState(threadId)
@@ -77,7 +74,6 @@ export function createWatermelonChatPersistence(
 
     async removeItem(threadId) {
       try {
-        if (!isPowerSyncEnabledForPlatform()) return
         await db.execute(
           'DELETE FROM assistant_threads WHERE thread_id = ? AND business_id = ?',
           [threadId, businessId],

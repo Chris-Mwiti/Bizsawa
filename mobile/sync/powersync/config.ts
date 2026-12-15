@@ -1,14 +1,12 @@
 import { Platform } from 'react-native'
 
-export const isPowerSyncEnabled = () =>
-  process.env.EXPO_PUBLIC_POWERSYNC_ENABLED === 'true'
+/** PowerSync is the sole local data path (WatermelonDB removed). It is always
+ *  enabled on both web and native; there is no offline-capable fallback. */
+export const isPowerSyncEnabled = () => true
 
-export const isNativePowerSyncEnabled = () =>
-  Platform.OS !== 'web' &&
-  process.env.EXPO_PUBLIC_POWERSYNC_NATIVE_ENABLED === 'true'
+export const isNativePowerSyncEnabled = () => true
 
-export const isPowerSyncEnabledForPlatform = () =>
-  Platform.OS === 'web' ? isPowerSyncEnabled() : isNativePowerSyncEnabled()
+export const isPowerSyncEnabledForPlatform = () => true
 
 export const getPowerSyncUrlOverride = () =>
   process.env.EXPO_PUBLIC_POWERSYNC_URL?.trim() || null
