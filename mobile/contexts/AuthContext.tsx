@@ -207,7 +207,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
             refreshToken: refresh,
           })
           // Persist rotated tokens (no email/password needed for offline cache refresh)
-          await persistAuthResponse(response.data)
+          await persistAuthResponse(response.data, { preserveBusiness: true })
           await persistSecureAuth({
             accessToken: response.data.accessToken,
             refreshToken: response.data.refreshToken,

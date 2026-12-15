@@ -1,6 +1,7 @@
 import '../../global.css'
 import { Tabs } from 'expo-router'
 import { AppTabBar } from '../../components/AppTabBar'
+import { BusinessSwitcher } from '../../components/BusinessSwitcher'
 import { TabWrapper } from '../../components/TabWrapper'
 import { SwipeContainer } from '../../components/SwipeContainer'
 import { useSwipeNavigation } from '../../hooks/useSwipeNavigation'
@@ -26,6 +27,7 @@ export default function TabsLayout() {
           tabBar={(props) => <AppTabBar {...props} />}
           screenOptions={{
             headerShown: true,
+            headerRight: () => <BusinessSwitcher />,
             tabBarShowLabel: false,
             tabBarStyle: {
               overflow: 'visible',

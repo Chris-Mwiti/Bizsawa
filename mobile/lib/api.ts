@@ -196,7 +196,10 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
-export async function persistAuthResponse(data: AuthResponse): Promise<void> {
+export async function persistAuthResponse(
+  data: AuthResponse,
+  options?: { preserveBusiness?: boolean },
+): Promise<void> {
   const entries: [string, string][] = [
     [AUTH_STORAGE_KEYS.accessToken, data.accessToken],
     [AUTH_STORAGE_KEYS.refreshToken, data.refreshToken],
@@ -208,16 +211,20 @@ export async function persistAuthResponse(data: AuthResponse): Promise<void> {
   // The backend resolves the business for the session (owner membership
   // first). Persist it so every later request carries X-Business-ID without
   // depending on which sign-in method the user used.
-  if (data.businessId) {
-    await AsyncStorage.setItem(AUTH_STORAGE_KEYS.businessId, data.businessId)
-    primeAuthCache({ businessId: data.businessId })
+  const preservedBusinessId = options?.preserveBusiness
+    ? await AsyncStorage.getItem(AUTH_STORAGE_KEYS.businessId)
+    : null
+  const businessId = preservedBusinessId || data.businessId
+  if (businessId) {
+    await AsyncStorage.setItem(AUTH_STORAGE_KEYS.businessId, businessId)
+    primeAuthCache({ businessId })
     try {
       const { persistSecureAuth } = await import('./secureStorage')
       await persistSecureAuth({
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
         userId: data.userId,
-        businessId: data.businessId,
+        businessId,
       })
     } catch {}
   } else {
@@ -337,13 +344,25 @@ interface CachedAuth {
   businessId: string | null
 }
 let cachedAuth: CachedAuth | null = null
+let cachedAuthLoaded = false
+// Partial primes can arrive before the first storage read (e.g. a business
+// switch during boot). Queue them instead of fabricating a cache with
+// token: null — that used to strip the Authorization header from every
+// request until the next reload.
+let pendingAuthPatch: Partial<CachedAuth> = {}
 
 export function primeAuthCache(patch: Partial<CachedAuth>): void {
-  cachedAuth = { token: null, businessId: null, ...cachedAuth, ...patch }
+  if (!cachedAuthLoaded || !cachedAuth) {
+    pendingAuthPatch = { ...pendingAuthPatch, ...patch }
+    return
+  }
+  cachedAuth = { ...cachedAuth, ...patch }
 }
 
 export function invalidateAuthCache(): void {
   cachedAuth = null
+  cachedAuthLoaded = false
+  pendingAuthPatch = {}
 }
 
 // Non-axios transports (e.g. TanStack AI's XHR stream adapter) bypass the
@@ -370,7 +389,7 @@ export async function getApiAuthHeaders(): Promise<Record<string, string>> {
 }
 
 async function readStoredAuth(): Promise<CachedAuth> {
-  if (cachedAuth) return cachedAuth
+  if (cachedAuthLoaded && cachedAuth) return cachedAuth
   // One bridge round-trip for all three keys (was: 3 sequential getItem).
   const rows = await AsyncStorage.multiGet([
     AUTH_STORAGE_KEYS.accessToken,
@@ -386,7 +405,10 @@ async function readStoredAuth(): Promise<CachedAuth> {
   cachedAuth = {
     token,
     businessId: rawBiz?.trim() ? (rawBiz as string).trim() : null,
+    ...pendingAuthPatch,
   }
+  cachedAuthLoaded = true
+  pendingAuthPatch = {}
   return cachedAuth
 }
 
@@ -401,7 +423,7 @@ async function refreshAccessToken(): Promise<string | null> {
         `${apiRoot}/auth/refresh`,
         { refreshToken },
       )
-      await persistAuthResponse(response.data)
+      await persistAuthResponse(response.data, { preserveBusiness: true })
       return response.data.accessToken
     })().finally(() => {
       refreshPromise = null

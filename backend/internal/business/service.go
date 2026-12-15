@@ -83,6 +83,7 @@ func (s *Service) CreateBusiness(ctx context.Context, userID uuid.UUID, req Crea
 	}
 
 	markMpesaConfigured(biz)
+	biz.Role = "OWNER"
 
 	return biz, nil
 }

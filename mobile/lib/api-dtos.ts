@@ -54,6 +54,7 @@ export interface Business {
   id: UUID
   tenantId: UUID
   ownerId: UUID
+  role?: Role
   name: string
   slug: string
   currency: string

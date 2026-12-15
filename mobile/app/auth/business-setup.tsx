@@ -12,7 +12,7 @@ import {
   Platform,
 } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   CreditCard,
   Check,
   Smartphone,
+  X,
 } from 'lucide-react-native'
 import { useBusinessContext } from '../../contexts/BusinessContext'
 import NetInfo from '@react-native-community/netinfo'
@@ -36,6 +37,8 @@ const STEPS = [
 
 export default function BusinessSetup() {
   const router = useRouter()
+  const { add } = useLocalSearchParams<{ add?: string }>()
+  const isAdding = add === '1'
   const insets = useSafeAreaInsets()
   const { createBusiness } = useBusinessContext()
   const [step, setStep] = useState(0)
@@ -56,13 +59,14 @@ export default function BusinessSetup() {
   })
 
   useEffect(() => {
+    if (isAdding) return
     // Safety net: if a returning user was routed here (e.g. the business
     // probe failed during sign-in), send them straight to their business
     // instead of showing the create-business wizard again.
     AsyncStorage.getItem(AUTH_STORAGE_KEYS.businessId).then((id) => {
       if (id) router.replace('/(tabs)')
     })
-  }, [router])
+  }, [router, isAdding])
 
   useEffect(() => {
     AsyncStorage.getItem('bizsawa_pending_business_prefill').then((raw) => {
@@ -168,7 +172,20 @@ export default function BusinessSetup() {
           <Text className='font-geist-bold text-xs font-bold tracking-widest text-gray-500 uppercase'>
             Step {step + 1} of {STEPS.length}
           </Text>
-          <Text className='font-sans text-xs text-gray-500'>{STEPS[step].title}</Text>
+          <View className='flex-row items-center gap-2'>
+            <Text className='font-sans text-xs text-gray-500'>{STEPS[step].title}</Text>
+            {isAdding ? (
+              <Pressable
+                onPress={() => router.back()}
+                hitSlop={8}
+                accessibilityRole='button'
+                accessibilityLabel='Cancel adding business'
+                className='h-8 w-8 items-center justify-center rounded-full bg-gray-100'
+              >
+                <X size={16} color='#374151' />
+              </Pressable>
+            ) : null}
+          </View>
         </View>
         <View className='flex-row gap-2'>
           {STEPS.map((s, i) => {
