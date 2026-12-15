@@ -41,6 +41,7 @@ export default function SalesTab() {
   )
   const [quantity, setQuantity] = useState('1')
   const [showSuccess, setShowSuccess] = useState(false)
+  const [successTotal, setSuccessTotal] = useState(0)
   const [inlineError, setInlineError] = useState<string | null>(null)
   const [receiptSaleId, setReceiptSaleId] = useState<string | null>(null)
 
@@ -63,7 +64,10 @@ export default function SalesTab() {
   )
   const todaysSales = sales.filter(
     (sale) =>
-      new Date(sale.soldAt).toDateString() === new Date().toDateString(),
+      new Date(sale.soldAt).toDateString() === new Date().toDateString() &&
+      !['void', 'voided', 'cancelled'].includes(
+        String(sale.status ?? '').toLowerCase(),
+      ),
   )
   const todaysRevenue = todaysSales.reduce(
     (sum, sale) => sum + toNumber(sale.total),
@@ -215,6 +219,7 @@ export default function SalesTab() {
         })),
       })
       setShowSaleModal(false)
+      setSuccessTotal(total)
       resetDraft()
       await refetchSales()
       setShowSuccess(true)
@@ -361,7 +366,7 @@ export default function SalesTab() {
       <SuccessCelebration
         visible={showSuccess}
         title='Sale recorded! ✨'
-        message={`KES ${total.toLocaleString('en-KE')} added to today's revenue. Keep the momentum!`}
+        message={`KES ${successTotal.toLocaleString('en-KE')} added to today's revenue. Keep the momentum!`}
         onClose={() => setShowSuccess(false)}
       />
       <SalesEntryModal
