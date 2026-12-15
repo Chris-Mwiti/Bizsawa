@@ -42,6 +42,7 @@ func (s *Service) insertRecord(tx *gorm.DB, businessID uuid.UUID, userID uuid.UU
 	if err := s.ensureSaleStaff(tx, businessID, userID, table, rec); err != nil {
 		return err
 	}
+	s.ensureCreatedBy(tx, userID, rec)
 	s.ensureOrderDefaults(table, rec)
 	s.ensurePaymentCommandDefaults(table, rec)
 
@@ -117,6 +118,26 @@ func (s *Service) ensureSaleStaff(tx *gorm.DB, businessID, userID uuid.UUID, tab
 		rec["staff_id"] = staffID.String()
 	}
 	return nil
+}
+
+// ensureCreatedBy guarantees expenses.created_by references auth_users(id).
+// Offline clients commonly send the business id here, which is not an
+// auth_users row and trips expenses_created_by_fkey (SQLSTATE 23503).
+// Prefer the authenticated actor; otherwise drop the (nullable) column.
+func (s *Service) ensureCreatedBy(tx *gorm.DB, userID uuid.UUID, rec map[string]any) {
+	raw, ok := rec["created_by"]
+	if !ok || raw == nil {
+		return
+	}
+
+	if userID != uuid.Nil && s.staffExists(tx, userID.String()) {
+		rec["created_by"] = userID.String()
+		return
+	}
+
+	if sStr, ok := raw.(string); !ok || !s.staffExists(tx, sStr) {
+		delete(rec, "created_by")
+	}
 }
 
 // ensureOrderDefaults backfills NOT NULL order columns (schema drift: mobile sends NULLs).
@@ -196,6 +217,16 @@ func (s *Service) normalizeRecordTypes(rec map[string]any) {
 			continue
 		}
 
+		if isBooleanColumn(k) {
+			if b, ok := sanitizeBool(v); ok {
+				rec[k] = b
+			} else {
+				delete(rec, k)
+			}
+
+			continue
+		}
+
 		if isNumericColumn(k) {
 			if sanitized, ok := sanitizeNumeric(v); ok {
 				rec[k] = sanitized
@@ -250,6 +281,14 @@ func (s *Service) updateRecord(tx *gorm.DB, businessID uuid.UUID, table string, 
 			continue
 		}
 
+		if isBooleanColumn(k) {
+			if b, ok := sanitizeBool(v); ok {
+				update[k] = b
+			}
+
+			continue
+		}
+
 		if isNumericColumn(k) {
 			if sanitized, ok := sanitizeNumeric(v); ok {
 				update[k] = sanitized
@@ -265,6 +304,14 @@ func (s *Service) updateRecord(tx *gorm.DB, businessID uuid.UUID, table string, 
 		if table == "sales" && k == "staff_id" {
 			sStr, ok := v.(string)
 			if !ok || !s.staffExists(tx, sStr) {
+				continue
+			}
+		}
+
+		// expenses.created_by FKs to auth_users; ignore stale/business-id
+		// values instead of failing the whole batch.
+		if k == "created_by" {
+			if sStr, ok := v.(string); !ok || !s.staffExists(tx, sStr) {
 				continue
 			}
 		}
@@ -300,15 +347,15 @@ func (s *Service) resolveSaleStaffID(tx *gorm.DB, businessID, userID uuid.UUID) 
 	if userID != uuid.Nil && s.staffExists(tx, userID.String()) {
 		return userID, nil
 	}
-	var ownerID uuid.UUID
-	if err := tx.Raw(`SELECT owner_id FROM businesses WHERE id = ?`, businessID).Scan(&ownerID).Error; err == nil && ownerID != uuid.Nil {
-		if s.staffExists(tx, ownerID.String()) {
+	var ownerIDStr string
+	if err := tx.Raw(`SELECT owner_id::text FROM businesses WHERE id = ?`, businessID).Scan(&ownerIDStr).Error; err == nil && ownerIDStr != "" {
+		if ownerID, perr := uuid.Parse(ownerIDStr); perr == nil && s.staffExists(tx, ownerID.String()) {
 			return ownerID, nil
 		}
 	}
-	var memberID uuid.UUID
-	if err := tx.Raw(`SELECT user_id FROM business_members WHERE business_id = ? AND is_active = true AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`, businessID).Scan(&memberID).Error; err == nil && memberID != uuid.Nil {
-		if s.staffExists(tx, memberID.String()) {
+	var memberIDStr string
+	if err := tx.Raw(`SELECT user_id::text FROM business_members WHERE business_id = ? AND is_active = true AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`, businessID).Scan(&memberIDStr).Error; err == nil && memberIDStr != "" {
+		if memberID, perr := uuid.Parse(memberIDStr); perr == nil && s.staffExists(tx, memberID.String()) {
 			return memberID, nil
 		}
 	}
