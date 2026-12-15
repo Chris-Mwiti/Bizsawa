@@ -11,6 +11,7 @@ import (
 	"github.com/Codecx-Org/FinAI/backend/internal/observability"
 
 	"github.com/Codecx-Org/FinAI/backend/internal/analytics"
+	"github.com/Codecx-Org/FinAI/backend/internal/appconfig"
 	"github.com/Codecx-Org/FinAI/backend/internal/auth"
 	"github.com/Codecx-Org/FinAI/backend/internal/business"
 	"github.com/Codecx-Org/FinAI/backend/internal/chat"
@@ -130,6 +131,16 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Get("/status", func(w http.ResponseWriter, r *http.Request) {
 			sharedhttp.JSON(w, http.StatusOK, sharedhttp.Envelope{"service": "bizsawa-api", "phase": "invoices-payments"})
 		})
+
+		// Public client policy: the mobile app checks this on launch and on
+		// foreground to enforce a minimum supported version.
+		appConfigHandler := appconfig.NewHandler(appconfig.Config{
+			MinSupportedVersion: deps.Config.AppUpdate.MinSupportedVersion,
+			LatestVersion:       deps.Config.AppUpdate.LatestVersion,
+			StoreURL:            deps.Config.AppUpdate.StoreURL,
+			Message:             deps.Config.AppUpdate.Message,
+		})
+		r.Get("/app-config", appConfigHandler.Get)
 
 		if deps.Auth != nil {
 			r.Route("/auth", deps.Auth.RegisterRoutes)

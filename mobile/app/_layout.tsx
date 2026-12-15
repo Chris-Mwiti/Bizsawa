@@ -16,6 +16,7 @@ import { SyncProvider } from '../sync/SyncProvider'
 import { PowerSyncProvider } from '../sync/powersync/PowerSyncProvider'
 import { TourProvider } from '../contexts/TourContext'
 import { OfflineBanner } from '../components/OfflineBanner'
+import { VersionGate } from '../components/VersionGate'
 import { PwaInstallBanner } from '../components/PwaInstallBanner'
 import { NavigationGateProvider } from '../lib/navigation/NavigationGate'
 import { initPerf, perf } from '../lib/perf'
@@ -100,6 +101,7 @@ export default function RootLayout() {
                 <View style={{ flex: 1, backgroundColor: '#F4F9F7' }}>
                   <PwaInstallBanner />
                   <OfflineBanner />
+                  <VersionGate />
                   <View style={{ flex: 1 }}>
                     <Stack
                       screenOptions={{

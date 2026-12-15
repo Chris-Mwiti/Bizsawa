@@ -28,6 +28,16 @@ type Config struct {
 	PesaCast        PesaCastConfig
 	Email           EmailConfig
 	Observability   ObservabilityConfig
+	AppUpdate       AppUpdateConfig
+}
+
+// AppUpdateConfig controls the mobile minimum-version gate served at
+// GET /api/v1/app-config. Empty MinSupportedVersion disables the gate.
+type AppUpdateConfig struct {
+	MinSupportedVersion string
+	LatestVersion       string
+	StoreURL            string
+	Message             string
 }
 
 type DatabaseConfig struct {
@@ -271,6 +281,12 @@ func Load() Config {
 			ResendAPIKey: env("RESEND_API_KEY", ""),
 			FromEmail:    env("EMAIL_FROM_ADDRESS", env("RESEND_FROM_EMAIL", "noreply@bizsawa.com")),
 			FromName:     env("EMAIL_FROM_NAME", "BizSawa"),
+		},
+		AppUpdate: AppUpdateConfig{
+			MinSupportedVersion: env("APP_MIN_SUPPORTED_VERSION", ""),
+			LatestVersion:       env("APP_LATEST_VERSION", ""),
+			StoreURL:            env("APP_STORE_URL", "https://play.google.com/store/apps/details?id=com.bizsawa.mobile"),
+			Message:             env("APP_UPDATE_MESSAGE", "Please update BizSawa to continue."),
 		},
 		Observability: ObservabilityConfig{
 			Enabled:           boolEnv("OTEL_ENABLED", true),
