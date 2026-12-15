@@ -26,23 +26,58 @@ Files:
 
 ## 1. Enable logical replication
 
-On the Coolify Postgres service, add these server options (or equivalent
-managed-Postgres setting):
+Apply the committed override `backend/postgresql.powersync.conf` to the Coolify
+Postgres container (as a mounted config override, or pass the equivalent
+`-c key=value` arguments), then restart Postgres. The file enables logical
+replication, sets a 4 GB cap on retained WAL for dead slots, and sizes memory
+for a shared 6 GB box:
+
+```ini
+wal_level = logical
+max_replication_slots = 10
+max_wal_senders = 10
+max_slot_wal_keep_size = 4GB
+max_connections = 100
+shared_buffers = 512MB
+effective_cache_size = 1536MB
+work_mem = 8MB
+maintenance_work_mem = 128MB
+listen_addresses = '*'
+```
+
+Equivalent command-line form:
 
 ```
--c wal_level=logical
--c max_wal_senders=10
--c max_replication_slots=10
+postgres \
+  -c wal_level=logical \
+  -c max_replication_slots=10 \
+  -c max_wal_senders=10 \
+  -c max_slot_wal_keep_size=4GB \
+  -c max_connections=100 \
+  -c shared_buffers=512MB \
+  -c effective_cache_size=1536MB \
+  -c work_mem=8MB \
+  -c maintenance_work_mem=128MB \
+  -c listen_addresses='*'
 ```
 
 Restart the database. Verify:
 
 ```sql
-SHOW wal_level; -- must be logical
+SHOW wal_level;              -- must be logical
+SHOW max_replication_slots;  -- 10
+SHOW max_wal_senders;        -- 10
+SHOW max_slot_wal_keep_size; -- 4GB
 ```
 
 This is a database restart. Schedule it; it is the only step that can briefly
 interrupt the existing API.
+
+`listen_addresses = '*'` exposes Postgres on the container's interfaces. Keep
+it on the private Docker network (or restrict with firewall rules) and use
+strong passwords; do not expose port 5432 publicly. Monitor
+`pg_replication_slots` and disk usage: a stopped PowerSync instance can retain
+up to 4 GB of WAL before the slot is invalidated.
 
 If the provider does not allow `wal_level=logical`, use a managed Postgres that
 does or a dedicated Postgres for PowerSync. PowerSync cannot work without it.
