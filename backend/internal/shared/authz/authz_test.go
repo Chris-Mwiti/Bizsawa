@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"github.com/Codecx-Org/FinAI/backend/internal/shared/middleware"
 )
 
 type fakeMembershipResolver struct {
@@ -51,5 +53,38 @@ func TestResourceActionMapsNestedMembersRoute(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+}
+
+func TestMiddlewareExposesResolvedRole(t *testing.T) {
+	enforcer := NewEnforcer(fakeMembershipResolver{role: RoleCashier})
+	userID := uuid.New()
+	businessID := uuid.New()
+
+	handler := enforcer.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		role, ok := middleware.RoleFromCtx(r.Context())
+		if !ok || role != string(RoleCashier) {
+			t.Fatalf("role = %q, ok = %v, want %q", role, ok, RoleCashier)
+		}
+
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			ctx := middleware.WithUserID(req.Context(), userID)
+			ctx = middleware.WithBusinessID(ctx, businessID)
+			next.ServeHTTP(w, req.WithContext(ctx))
+		})
+	})
+	r.Post("/api/v1/sales", handler.ServeHTTP)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/sales", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 }

@@ -58,23 +58,26 @@ streams:
 
   expenses:
     auto_subscribe: true
-    query: SELECT * FROM expenses WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL
+    # Viewers cannot read expenses through the REST policy; keep the local
+    # stream consistent with it.
+    query: SELECT * FROM expenses WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL AND auth.parameter('role') != 'VIEWER'
 
   invoices:
     auto_subscribe: true
-    query: SELECT * FROM invoices WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL
+    query: SELECT * FROM invoices WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL AND auth.parameter('role') != 'VIEWER'
 
   invoice_lines:
     auto_subscribe: true
-    query: SELECT * FROM invoice_lines WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL
+    query: SELECT * FROM invoice_lines WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL AND auth.parameter('role') != 'VIEWER'
 
   # READ-ONLY: server-owned payment state (M-Pesa/STK). Clients may sync it
   # down for display but must never upload writes for this table; any
   # client-side mutation is rejected by the Go API.
   payment_commands:
     auto_subscribe: true
-    query: SELECT * FROM payment_commands WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL
+    query: SELECT * FROM payment_commands WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL AND auth.parameter('role') != 'VIEWER'
 
   tax_rules:
     auto_subscribe: true
-    query: SELECT * FROM tax_rules WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL
+    # Tax configuration is owner/manager-only in the REST policy.
+    query: SELECT * FROM tax_rules WHERE business_id = auth.parameter('business_id') AND deleted_at IS NULL AND auth.parameter('role') != 'VIEWER' AND auth.parameter('role') != 'CASHIER'

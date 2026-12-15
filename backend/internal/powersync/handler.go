@@ -28,7 +28,13 @@ func (h *Handler) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, expires, err := h.svc.Mint(userID, businessID)
+	role, ok := middleware.RoleFromCtx(r.Context())
+	if !ok {
+		sharedhttp.Error(w, apperrors.ErrForbidden.WithMessage("role context required"))
+		return
+	}
+
+	token, expires, err := h.svc.Mint(userID, businessID, role)
 	if err != nil {
 		sharedhttp.Error(w, err)
 		return

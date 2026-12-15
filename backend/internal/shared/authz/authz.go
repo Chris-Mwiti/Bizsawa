@@ -59,7 +59,7 @@ func (e *Enforcer) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(middleware.WithRole(r.Context(), string(role))))
 	})
 }
 

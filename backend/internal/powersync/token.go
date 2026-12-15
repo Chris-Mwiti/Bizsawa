@@ -16,6 +16,7 @@ import (
 type Claims struct {
 	jwt.RegisteredClaims
 	BusinessID string `json:"business_id"`
+	Role       string `json:"role"`
 }
 
 type TokenService struct {
@@ -73,7 +74,9 @@ func signingKey(raw string) []byte {
 func (s *TokenService) URL() string { return s.url }
 
 // Mint returns a short-lived HS256 JWT for the authenticated user/business.
-func (s *TokenService) Mint(userID, businessID uuid.UUID) (string, time.Time, error) {
+// The role is a top-level claim so sync rules can restrict tables by
+// membership role (e.g. viewers must not receive expenses/invoices).
+func (s *TokenService) Mint(userID, businessID uuid.UUID, role string) (string, time.Time, error) {
 	now := time.Now().UTC()
 	expires := now.Add(s.ttl)
 
@@ -86,6 +89,7 @@ func (s *TokenService) Mint(userID, businessID uuid.UUID) (string, time.Time, er
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 		BusinessID: businessID.String(),
+		Role:       role,
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

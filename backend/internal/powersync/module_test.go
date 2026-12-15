@@ -61,7 +61,7 @@ func TestMintIncludesBusinessIDClaim(t *testing.T) {
 	userID := uuid.New()
 	businessID := uuid.New()
 
-	raw, expires, err := svc.Mint(userID, businessID)
+	raw, expires, err := svc.Mint(userID, businessID, "MANAGER")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -76,6 +76,9 @@ func TestMintIncludesBusinessIDClaim(t *testing.T) {
 	}
 	if claims.Subject != userID.String() {
 		t.Fatalf("sub = %q, want %q", claims.Subject, userID)
+	}
+	if claims.Role != "MANAGER" {
+		t.Fatalf("role = %q, want MANAGER", claims.Role)
 	}
 }
 
@@ -98,6 +101,7 @@ func newRouter(m *Module, userID, businessID *uuid.UUID) http.Handler {
 			if businessID != nil {
 				ctx = middleware.WithBusinessID(ctx, *businessID)
 			}
+			ctx = middleware.WithRole(ctx, "MANAGER")
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
@@ -137,6 +141,8 @@ func TestHandlerToken(t *testing.T) {
 
 	if claims := parseToken(t, body.Token); claims.BusinessID != businessID.String() {
 		t.Fatalf("business_id = %q, want %q", claims.BusinessID, businessID)
+	} else if claims.Role != "MANAGER" {
+		t.Fatalf("role = %q, want MANAGER", claims.Role)
 	}
 }
 
