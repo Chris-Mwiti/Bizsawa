@@ -11,6 +11,7 @@ import (
 	"github.com/Codecx-Org/FinAI/backend/internal/observability"
 
 	"github.com/Codecx-Org/FinAI/backend/internal/analytics"
+	"github.com/Codecx-Org/FinAI/backend/internal/appconfig"
 	"github.com/Codecx-Org/FinAI/backend/internal/auth"
 	"github.com/Codecx-Org/FinAI/backend/internal/business"
 	"github.com/Codecx-Org/FinAI/backend/internal/chat"
@@ -20,6 +21,7 @@ import (
 	"github.com/Codecx-Org/FinAI/backend/internal/invoices"
 	"github.com/Codecx-Org/FinAI/backend/internal/orders"
 	"github.com/Codecx-Org/FinAI/backend/internal/payments"
+	"github.com/Codecx-Org/FinAI/backend/internal/powersync"
 	"github.com/Codecx-Org/FinAI/backend/internal/products"
 	"github.com/Codecx-Org/FinAI/backend/internal/sales"
 	"github.com/Codecx-Org/FinAI/backend/internal/shared/authz"
@@ -54,6 +56,7 @@ type Dependencies struct {
 	Authz     *authz.Enforcer
 	Chat      *chat.Module
 	Sync      *sync.Module
+	Powersync *powersync.Module
 }
 
 // corsAllowedHeaders lists every request header the clients send.
@@ -128,6 +131,16 @@ func NewRouter(deps Dependencies) http.Handler {
 		r.Get("/status", func(w http.ResponseWriter, r *http.Request) {
 			sharedhttp.JSON(w, http.StatusOK, sharedhttp.Envelope{"service": "bizsawa-api", "phase": "invoices-payments"})
 		})
+
+		// Public client policy: the mobile app checks this on launch and on
+		// foreground to enforce a minimum supported version.
+		appConfigHandler := appconfig.NewHandler(appconfig.Config{
+			MinSupportedVersion: deps.Config.AppUpdate.MinSupportedVersion,
+			LatestVersion:       deps.Config.AppUpdate.LatestVersion,
+			StoreURL:            deps.Config.AppUpdate.StoreURL,
+			Message:             deps.Config.AppUpdate.Message,
+		})
+		r.Get("/app-config", appConfigHandler.Get)
 
 		if deps.Auth != nil {
 			r.Route("/auth", deps.Auth.RegisterRoutes)
@@ -253,6 +266,12 @@ func NewRouter(deps Dependencies) http.Handler {
 
 			if deps.Sync != nil {
 				r.Route("/sync", deps.Sync.RegisterRoutes)
+			}
+
+			if deps.Powersync != nil {
+				// POST /api/v1/powersync/token — mints the HS256 token the
+				// PowerSync SDK uses as its client credential.
+				r.Route("/powersync", deps.Powersync.RegisterRoutes)
 			}
 		})
 	})

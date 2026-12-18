@@ -28,7 +28,12 @@ func (r *Repository) Create(ctx context.Context, biz *Business) error {
 func (r *Repository) ListByUser(ctx context.Context, userID uuid.UUID) ([]Business, error) {
 	var businesses []Business
 
-	err := r.db.WithContext(ctx).Joins("JOIN business_members ON business_members.business_id = businesses.id").Where("business_members.user_id = ? AND business_members.is_active = true", userID).Order("businesses.created_at ASC").Find(&businesses).Error
+	err := r.db.WithContext(ctx).
+		Select("businesses.*, business_members.role AS role").
+		Joins("JOIN business_members ON business_members.business_id = businesses.id").
+		Where("business_members.user_id = ? AND business_members.is_active = true", userID).
+		Order("businesses.created_at ASC").
+		Find(&businesses).Error
 
 	return businesses, err
 }
@@ -36,7 +41,11 @@ func (r *Repository) ListByUser(ctx context.Context, userID uuid.UUID) ([]Busine
 func (r *Repository) FindForUser(ctx context.Context, businessID, userID uuid.UUID) (*Business, error) {
 	var biz Business
 
-	err := r.db.WithContext(ctx).Joins("JOIN business_members ON business_members.business_id = businesses.id").Where("businesses.id = ? AND business_members.user_id = ? AND business_members.is_active = true", businessID, userID).First(&biz).Error
+	err := r.db.WithContext(ctx).
+		Select("businesses.*, business_members.role AS role").
+		Joins("JOIN business_members ON business_members.business_id = businesses.id").
+		Where("businesses.id = ? AND business_members.user_id = ? AND business_members.is_active = true", businessID, userID).
+		First(&biz).Error
 	if err != nil {
 		return nil, err
 	}

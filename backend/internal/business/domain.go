@@ -11,6 +11,7 @@ type Business struct {
 	ID                       uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	TenantID                 uuid.UUID      `gorm:"type:uuid;not null;index" json:"tenantId"`
 	OwnerID                  uuid.UUID      `gorm:"type:uuid;not null;index" json:"ownerId"`
+	Role                     string         `gorm:"column:role;->" json:"role,omitempty"`
 	Name                     string         `gorm:"not null" json:"name"`
 	Slug                     string         `gorm:"not null;uniqueIndex" json:"slug"`
 	Currency                 string         `gorm:"not null;default:'KES'" json:"currency"`

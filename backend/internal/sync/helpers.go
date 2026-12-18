@@ -52,6 +52,65 @@ func isNumericColumn(k string) bool {
 	return false
 }
 
+// isBooleanColumn lists the boolean columns on syncable tables. PowerSync
+// stores booleans as SQLite integers and uploads them as JSON numbers
+// (1/0), which pgx cannot bind to a Postgres BOOL column — it fails with
+// "unable to encode 1 into binary format for bool". Coercing these keys to
+// real Go bools before GORM builds the statement keeps offline pushes
+// (products, variants, expenses, tax rules) applicable.
+func isBooleanColumn(k string) bool {
+	switch k {
+	case "is_active", "is_default", "is_recurring":
+		return true
+	}
+
+	return false
+}
+
+// sanitizeBool normalises the JSON/SQLite representations of a boolean
+// (bool, 1/0 numbers, "true"/"false"/"1"/"0" strings) to a Go bool.
+func sanitizeBool(v any) (bool, bool) {
+	switch x := v.(type) {
+	case bool:
+		return x, true
+	case int:
+		return x != 0, true
+	case int8:
+		return x != 0, true
+	case int16:
+		return x != 0, true
+	case int32:
+		return x != 0, true
+	case int64:
+		return x != 0, true
+	case uint:
+		return x != 0, true
+	case uint8:
+		return x != 0, true
+	case uint16:
+		return x != 0, true
+	case uint32:
+		return x != 0, true
+	case uint64:
+		return x != 0, true
+	case float32:
+		return x != 0, true
+	case float64:
+		return x != 0, true
+	case []byte:
+		return sanitizeBool(strings.TrimSpace(string(x)))
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "1", "true", "t", "yes", "y", "on":
+			return true, true
+		case "0", "false", "f", "no", "n", "off":
+			return false, true
+		}
+	}
+
+	return false, false
+}
+
 func sanitizeNumeric(v any) (string, bool) {
 	if v == nil {
 		return "", false

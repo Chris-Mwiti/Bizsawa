@@ -8,6 +8,7 @@ import {
 } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import NetInfo from '@react-native-community/netinfo'
+import { useQueryClient } from '@tanstack/react-query'
 import { api, AUTH_STORAGE_KEYS, primeAuthCache } from '../lib/api'
 import { perf } from '../lib/perf'
 import type {
@@ -27,7 +28,7 @@ interface BusinessContextType {
   activeBusinessId: UUID | null
   activeRole: Role | null
   isLoading: boolean
-  refreshBusinesses: () => Promise<void>
+  refreshBusinesses: (options?: { silent?: boolean }) => Promise<void>
   createBusiness: (data: CreateBusinessRequest) => Promise<Business>
   updateBusiness: (
     businessId: UUID,
@@ -53,6 +54,7 @@ export function useBusinessContext() {
 
 export function BusinessProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, userId, setSelectedBusinessAuth } = useAuth()
+  const queryClient = useQueryClient()
   const [businesses, setBusinesses] = useState<Business[]>([])
   const [activeBusiness, setActiveBusiness] = useState<Business | null>(null)
   const [activeRole, setActiveRole] = useState<Role | null>(null)
@@ -131,11 +133,11 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     return null
   }
 
-  const refreshBusinesses = async () => {
+  const refreshBusinesses = async (options?: { silent?: boolean }) => {
     if (!isAuthenticated) return
     const span = perf.start('startup.business.refresh', { phase: 'startup' })
     let outcome = 'ok'
-    setIsLoading(true)
+    if (!options?.silent) setIsLoading(true)
     try {
       // The list fetch and the stored-selection read are independent.
       const [response, savedBusinessId] = await Promise.all([
@@ -163,7 +165,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       outcome = 'offline-fallback'
     } finally {
       span.end({ outcome })
-      setIsLoading(false)
+      if (!options?.silent) setIsLoading(false)
     }
   }
 
@@ -190,6 +192,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
         id: pending._pendingId,
         tenantId: pending._pendingId,
         ownerId: userId || pending._pendingId,
+        role: 'OWNER',
         name: data.name,
         slug:
           (data.slug as string) || data.name.toLowerCase().replace(/\s+/g, '-'),
@@ -206,6 +209,7 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
       } as any
       setBusinesses((prev) => [optimistic, ...prev])
       await selectBusiness(optimistic)
+      queryClient.clear()
       return optimistic
     }
 
@@ -215,12 +219,16 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.businessId)
     primeAuthCache({ businessId: null })
     const response = await api.post<Business>('/businesses', data)
-    const business = response.data
+    const business: Business = {
+      ...response.data,
+      role: response.data.role ?? 'OWNER',
+    }
     setBusinesses((prev) => [
       business,
       ...prev.filter((item) => item.id !== business.id),
     ])
     await selectBusiness(business)
+    queryClient.clear()
     await AsyncStorage.removeItem('bizsawa_pending_business')
     return business
   }
@@ -285,12 +293,14 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
             const pending = JSON.parse(pendingRaw)
             const { _pendingId, _offlinePending, ...data } = pending
             const res = await api.post<Business>('/businesses', data)
+            const created: Business = { ...res.data, role: res.data.role ?? 'OWNER' }
             await AsyncStorage.removeItem('bizsawa_pending_business')
             setBusinesses((prev) => [
-              res.data,
+              created,
               ...prev.filter((b) => b.id !== _pendingId),
             ])
-            await selectBusiness(res.data)
+            await selectBusiness(created)
+            queryClient.clear()
           } catch {}
         }
         const updatesRaw = await AsyncStorage.getItem(

@@ -6,9 +6,10 @@ import React, {
   useCallback,
   useRef,
 } from 'react'
-import { InteractionManager } from 'react-native'
+import { Platform, InteractionManager } from 'react-native'
 import NetInfo from '@react-native-community/netinfo'
 import { useRouter, usePathname } from 'expo-router'
+import { usePowerSyncOrNull } from '@powersync/react'
 import {
   syncNow,
   startSyncEngine,
@@ -17,6 +18,9 @@ import {
   debugSyncState,
   pushPendingOnly,
 } from './client'
+import { isPowerSyncEnabledForPlatform } from '../sync/powersync/config'
+import { usePowerSyncEnabledQuery } from '../hooks/api/usePowerSyncReads'
+import { CONFLICTS_ALL_SQL } from '../hooks/api/usePowerSyncReads'
 
 type SyncState = 'online' | 'offline' | 'syncing' | 'conflict'
 
@@ -39,6 +43,104 @@ const Ctx = createContext<{
 export const useSync = () => useContext(Ctx)
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
+  const psEnabled = isPowerSyncEnabledForPlatform()
+  const _psDb = usePowerSyncOrNull()
+  const conflictQuery = usePowerSyncEnabledQuery<any>(CONFLICTS_ALL_SQL, [])
+
+  // On web/PWA with PowerSync active, WatermelonDB sync is disabled: PowerSync
+  // owns reads and uploads. Report PowerSync upload-queue depth and local
+  // conflict count so banners/converge correctly, but skip Watermelon scans.
+  if (Platform.OS === 'web' && psEnabled) {
+    const [state, setState] = useState<SyncState>('offline')
+    const [lastSyncAt, setLastSyncAt] = useState<number | null>(null)
+    const [pendingCount, setPendingCount] = useState(0)
+    const [conflictCount, setConflictCount] = useState(0)
+    const router = (() => {
+      try { return useRouter() } catch { return null as any }
+    })()
+    const pathname = (() => {
+      try { return usePathname() } catch { return '' }
+    })()
+    const hasRedirectedRef = useRef(false)
+
+    useEffect(() => {
+      setConflictCount(conflictQuery.active ? conflictQuery.rows.length : 0)
+    }, [conflictQuery.active, conflictQuery.rows])
+
+    const refreshBusyRef = useRef(false)
+
+    const refreshCounts = useCallback(async () => {
+      if (refreshBusyRef.current) return
+      refreshBusyRef.current = true
+      try {
+        const [pending, conflicts] = await Promise.all([
+          getPendingChangesCount(),
+          getConflictsCount(),
+        ])
+        setPendingCount(pending)
+        setConflictCount(conflicts)
+        if (conflicts > 0) setState((s) => (s === 'syncing' ? 'conflict' : 'conflict'))
+      } catch (e) { console.warn('[SyncProvider] refreshCounts failed', (e as any)?.message) }
+      finally { refreshBusyRef.current = false }
+    }, [])
+
+    useEffect(() => {
+      if (conflictCount > 0 && router && pathname !== '/sync-conflicts') {
+        if (!hasRedirectedRef.current) {
+          hasRedirectedRef.current = true
+          setTimeout(() => {
+            try { router.push('/sync-conflicts' as any) } catch {}
+          }, 600)
+        }
+      }
+      if (conflictCount === 0) hasRedirectedRef.current = false
+    }, [conflictCount, router, pathname])
+
+    useEffect(() => {
+      const stop = startSyncEngine()
+      const unsub = NetInfo.addEventListener((s) =>
+        setState(s.isConnected ? 'online' : 'offline'),
+      )
+      const initialTask = InteractionManager.runAfterInteractions(() => {
+        refreshCounts()
+      })
+      const id = setInterval(refreshCounts, 60000)
+      return () => {
+        initialTask.cancel()
+        stop()
+        unsub()
+        clearInterval(id)
+      }
+    }, [refreshCounts])
+
+    const trigger = async () => {
+      setState('syncing')
+      try {
+        await refreshCounts()
+        setLastSyncAt(Date.now())
+        setState('online')
+      } catch (e) {
+        setState('offline')
+        throw e
+      }
+    }
+
+    return (
+      <Ctx.Provider
+        value={{
+          state,
+          lastSyncAt,
+          pendingCount,
+          conflictCount,
+          refreshCounts,
+          trigger,
+        }}
+      >
+        {children}
+      </Ctx.Provider>
+    )
+  }
+
   const [state, setState] = useState<SyncState>('offline')
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null)
   const [pendingCount, setPendingCount] = useState(0)

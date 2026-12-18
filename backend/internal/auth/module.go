@@ -126,11 +126,11 @@ func (m *Module) Middleware(next http.Handler) http.Handler {
 		}
 
 		ctx := middleware.WithUserID(r.Context(), claims.UserID)
-		if claims.TenantID != uuid.Nil {
+		if _, ok := middleware.TenantIDFromCtx(ctx); !ok && claims.TenantID != uuid.Nil {
 			ctx = middleware.WithTenantID(ctx, claims.TenantID)
 		}
 
-		if claims.BusinessID != uuid.Nil {
+		if _, ok := middleware.BusinessIDFromCtx(ctx); !ok && claims.BusinessID != uuid.Nil {
 			ctx = middleware.WithBusinessID(ctx, claims.BusinessID)
 		}
 

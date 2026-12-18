@@ -105,8 +105,9 @@ func ApplyLedger(ctx context.Context, db *gorm.DB, businessID uuid.UUID, refType
 		// offline edits race through the version protocol instead of
 		// overwriting silently. Item id is looked up: the update above
 		// matched on product_id.
-		var itemID uuid.UUID
-		_ = db.Raw(`SELECT id FROM inventory_items WHERE business_id = ? AND product_id = ? AND deleted_at IS NULL`, businessID, line.ProductID).Scan(&itemID).Error
+		var itemIDStr string
+		_ = db.Raw(`SELECT id::text FROM inventory_items WHERE business_id = ? AND product_id = ? AND deleted_at IS NULL`, businessID, line.ProductID).Scan(&itemIDStr).Error
+		itemID, _ := uuid.Parse(itemIDStr)
 		if itemID != uuid.Nil {
 			shareddb.TouchUpdated(db, ctx, businessID, "inventory_items", itemID)
 		}

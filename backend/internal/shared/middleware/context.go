@@ -15,6 +15,7 @@ const (
 	ContextKeyRequestID  contextKey = "requestID"
 	ContextKeyIdemKey    contextKey = "idempotencyKey"
 	ContextKeyDeviceID   contextKey = "deviceID"
+	ContextKeyRole       contextKey = "role"
 )
 
 func WithUserID(ctx context.Context, id uuid.UUID) context.Context {
@@ -60,6 +61,18 @@ func WithDeviceID(ctx context.Context, id string) context.Context {
 
 func DeviceIDFromCtx(ctx context.Context) (string, bool) {
 	value, ok := ctx.Value(ContextKeyDeviceID).(string)
+	return value, ok && value != ""
+}
+
+// WithRole carries the caller's membership role for the resolved business.
+// authz.Middleware sets it after the membership lookup so downstream handlers
+// (e.g. the PowerSync token mint) can scope claims without a second query.
+func WithRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, ContextKeyRole, role)
+}
+
+func RoleFromCtx(ctx context.Context) (string, bool) {
+	value, ok := ctx.Value(ContextKeyRole).(string)
 	return value, ok && value != ""
 }
 

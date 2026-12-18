@@ -36,6 +36,13 @@ import { useAnalytics } from '../../hooks/api/useAnalytics'
 import { useProducts } from '../../hooks/api/useProducts'
 import { TAB_BAR_SCROLL_PADDING } from '../../constants/tabBar'
 
+function formatCompactAmount(amount: number) {
+  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(1)}M`
+  if (amount >= 1_000)
+    return `${(amount / 1_000).toFixed(amount >= 10_000 ? 0 : 1)}k`
+  return Math.round(amount).toLocaleString('en-KE')
+}
+
 const growthTips = [
   {
     icon: Target,
@@ -316,24 +323,37 @@ export default function Dashboard() {
           {(() => {
             const days = weeklyOverview.length ? weeklyOverview : []
             const max = Math.max(...days.map((d: any) => Number(d.sales) || 0), 1)
+            const todayRevenue = Number(days[days.length - 1]?.sales) || 0
             return (
-              <View className='flex-row items-end justify-between gap-2' style={{ height: 120 }}>
-                {days.map((d: any, i: number) => {
-                  const v = Number(d.sales) || 0
-                  const h = Math.max(4, (v / max) * 100)
-                  return (
-                    <View key={i} className='flex-1 items-center gap-1'>
-                      <View style={{ height: `${h}%` }} className='w-full rounded-t-md bg-accent' />
-                      <Text className='text-[10px] font-medium text-gray-500'>{d.day}</Text>
-                    </View>
-                  )
-                })}
+              <View>
+                <View className='flex-row items-end justify-between gap-2' style={{ height: 120 }}>
+                  {days.map((d: any, i: number) => {
+                    const v = Number(d.sales) || 0
+                    const h = v > 0 ? Math.max(4, (v / max) * 80) : 2
+                    return (
+                      <View key={d.fullDate || i} className='flex-1 items-center justify-end h-full'>
+                        <Text className='font-geist-bold text-[9px] font-bold text-ink-muted mb-1' numberOfLines={1}>
+                          {v > 0 ? formatCompactAmount(v) : ''}
+                        </Text>
+                        <View style={{ height: `${h}%` }} className='w-full rounded-t-md bg-accent' />
+                      </View>
+                    )
+                  })}
+                </View>
+                <View className='flex-row justify-between gap-2 mt-1'>
+                  {days.map((d: any, i: number) => (
+                    <Text key={d.fullDate || i} className='flex-1 text-center text-[10px] font-medium text-gray-500' numberOfLines={1}>
+                      {d.day}
+                    </Text>
+                  ))}
+                </View>
+                <Text className='text-xs text-gray-500 mt-2'>
+                  {formatCurrency(weeklyRevenue)} this week
+                  {todayRevenue > 0 ? ` · ${formatCurrency(todayRevenue)} today` : ''}
+                </Text>
               </View>
             )
           })()}
-          <Text className='text-xs text-gray-500 mt-2'>
-            {formatCurrency(weeklyRevenue)} this week
-          </Text>
         </CardContent>
       </Card>
 

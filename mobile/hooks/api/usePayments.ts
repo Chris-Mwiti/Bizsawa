@@ -7,12 +7,13 @@ import type {
 } from '../../lib/api-dtos'
 import { toDecimalString, toNumber } from '../../lib/api-dtos'
 import { isPaymentTerminal } from '../../lib/payment-status'
-import { database } from '../../db/database'
-import { randomUUID } from 'expo-crypto'
-import { Q } from '@nozbe/watermelondb'
-import { useEffect, useState } from 'react'
 import { useBusinessContext } from '../../contexts/BusinessContext'
-import { toISO  } from '../../lib/syncDates'
+import { toISO } from '../../lib/syncDates'
+import {
+  PAYMENT_COMMANDS_SQL,
+  PAYMENT_COMMAND_BY_ID_SQL,
+  usePowerSyncEnabledQuery,
+} from './usePowerSyncReads'
 
 export interface PaymentInitiationRequest {
   orderId?: UUID
@@ -60,24 +61,16 @@ function mapRaw(raw: any): PaymentCommand {
   } as any
 }
 
-// Offline-first: observe local payment_commands and merge with server
+// payment_commands are server-owned and read-only on the client. PowerSync
+// streams provider status down; the REST endpoint remains the non-PowerSync
+// fallback for native builds and older persisted sessions.
 export const usePaymentCommands = () => {
   const { activeBusinessId } = (() => {
     try { return useBusinessContext() as any } catch { return { activeBusinessId: null } }
   })()
   const bid = activeBusinessId || ''
-  const [local, setLocal] = useState<PaymentCommand[]>([])
-  const [isLocalLoading, setIsLocalLoading] = useState(true)
-  useEffect(() => {
-    if (!bid) { setLocal([]); setIsLocalLoading(false); return }
-    const col: any = (database as any).get('payment_commands')
-    const sub = col.query(Q.where('business_id', bid)).observe().subscribe((rows: any[]) => {
-      setLocal(rows.map(mapRaw))
-      setIsLocalLoading(false)
-    })
-    return () => sub.unsubscribe()
-  }, [bid])
-  const getRemote = useQuery({
+  const psCommands = usePowerSyncEnabledQuery<any>(PAYMENT_COMMANDS_SQL, [bid])
+  const remote = useQuery({
     queryKey: ['paymentCommands', bid],
     queryFn: async () => {
       const res = await api.get<{ payments: PaymentCommand[] } | PaymentCommand[]>('/payments')
@@ -85,17 +78,21 @@ export const usePaymentCommands = () => {
       const list = Array.isArray(data) ? data : data.payments || data.data || []
       return list as PaymentCommand[]
     },
-    enabled: !!bid,
+    enabled: !!bid && !psCommands.active,
   })
-  const merged = (() => {
-    const server = getRemote.data as any[] | undefined
-    if (server === undefined) return local
-    if (!local.length) return server
-    const serverIds = new Set(server.map((s: any) => s.id))
-    const pending = local.filter((l: any) => !serverIds.has(l.id))
-    return pending.length ? [...server, ...pending] : server
-  })()
-  return { paymentCommands: merged, isLoading: (isLocalLoading || getRemote.isLoading) && merged.length===0, refetch: getRemote.refetch }
+
+  const paymentCommands = psCommands.active
+    ? psCommands.rows.map(mapRaw)
+    : ((remote.data as PaymentCommand[] | undefined) || [])
+
+  return {
+    paymentCommands,
+    isLoading: psCommands.active
+      ? psCommands.isLoading
+      : remote.isLoading && paymentCommands.length === 0,
+    error: psCommands.active ? psCommands.error : remote.error,
+    refetch: psCommands.active ? async () => {} : remote.refetch,
+  }
 }
 
 export const useInitiatePayment = () => {
@@ -111,61 +108,21 @@ export const useInitiatePayment = () => {
       if (!data.phone) throw new Error('Phone required for M-Pesa')
       const amountStr = toDecimalString(data.amount)
       if (toNumber(amountStr) <= 0) throw new Error('Amount must be positive')
-      const id = randomUUID()
-      // Offline-first: always write locally, then sync
-      await (database as any).write(async () => {
-        const col: any = (database as any).get('payment_commands')
-        await col.create((rec: any) => {
-          rec._raw.id = id
-          rec.businessId = bid
-          rec.orderId = data.orderId!
-          rec.amount = amountStr
-          rec.currency = data.currency || 'KES'
-          rec.phone = data.phone
-          rec.status = 'pending'
-          rec.provider = 'mpesa'
-          rec.type = 'stk_push'
-          rec.idempotencyKey = id
-          rec.syncVersion = 1
-        })
-      })
-      // Trigger sync (will push when online, queue when offline)
-      import('../../sync/client').then((m) => m.syncNow().catch(() => {}))
+
+      const { generateIdempotencyKey, clearIdempotencyKey, OperationId } =
+        await import('../../lib/idempotency')
+      const operationId = OperationId.initiatePayment(data.orderId, amountStr)
+      const idempotencyKey = await generateIdempotencyKey(operationId)
+
+      const response = await api.post<PaymentCommand>(
+        '/payments',
+        toInitiateRequest(data),
+        { headers: { 'X-Idempotency-Key': idempotencyKey } },
+      )
+      await clearIdempotencyKey(operationId)
       queryClient.invalidateQueries({ queryKey: ['paymentCommands'] })
       queryClient.invalidateQueries({ queryKey: ['paymentStatus'] })
-      // Optimistically also try direct API if online for faster provider feedback — but local is source of truth
-      // Fire-and-forget online attempt only if we have connectivity; sync push is fallback
-      try {
-        const { default: NetInfo } = await import('@react-native-community/netinfo')
-        const state: any = await NetInfo.fetch()
-        if (state.isConnected) {
-          // Use idempotencyKey = id to ensure idempotent even if sync also pushes
-          const { generateIdempotencyKey, clearIdempotencyKey, OperationId } = await import('../../lib/idempotency')
-          const operationId = OperationId.initiatePayment(data.orderId!, amountStr)
-          const idempotencyKey = await generateIdempotencyKey(operationId)
-          try {
-            const response = await api.post<PaymentCommand>('/payments', toInitiateRequest(data), { headers: { 'X-Idempotency-Key': idempotencyKey } })
-            await clearIdempotencyKey(operationId)
-            // If server succeeded and created a different id, we keep local id as pending until next pull reconciles; client can use server id for polling
-            // Update local status to processing if server confirms
-            try {
-              await (database as any).write(async () => {
-                const rec: any = await (database as any).get('payment_commands').find(id)
-                await rec.update((r: any) => { r.status = response.data.status || 'processing' })
-              })
-            } catch {}
-            return response.data
-          } catch (e: any) {
-            // 4xx will not be retried via sync anyway, but offline queue remains; if online error, surface it but keep local pending for retry
-            if (e?.response?.status >= 400 && e?.response?.status < 500) {
-              // For client errors, mark local as failed to avoid endless retry? Keep pending but surface error
-              throw e
-            }
-            // For network/server errors, rely on sync retry — return local pending
-          }
-        }
-      } catch {}
-      return { id, businessId: bid, orderId: data.orderId, phone: data.phone, amount: amountStr, currency: data.currency || 'KES', status: 'pending', provider: 'mpesa', type: 'stk_push' } as any
+      return response.data
     },
   })
 }
@@ -177,24 +134,10 @@ export const usePaymentStatus = (
   const normalizedId =
     typeof paymentId === 'number' ? String(paymentId) : paymentId
   const shouldRun = enabled && !!normalizedId
-  // Also observe local payment_commands for this id (offline pending)
-  const [localPayment, setLocalPayment] = useState<PaymentCommand | null>(null)
-  useEffect(() => {
-    if (!normalizedId) { setLocalPayment(null); return }
-    let sub: any
-    ;(async () => {
-      try {
-        const col: any = (database as any).get('payment_commands')
-        const rec: any = await col.find(normalizedId).catch(() => null)
-        if (rec) setLocalPayment(mapRaw(rec))
-        // Also observe
-        sub = col.query(Q.where('id', normalizedId)).observe().subscribe((rows: any[]) => {
-          if (rows[0]) setLocalPayment(mapRaw(rows[0]))
-        })
-      } catch {}
-    })()
-    return () => { try { sub?.unsubscribe() } catch {} }
-  }, [normalizedId])
+  const psPayment = usePowerSyncEnabledQuery<any>(
+    PAYMENT_COMMAND_BY_ID_SQL,
+    [normalizedId || ''],
+  )
   const remote = useQuery({
     queryKey: ['paymentStatus', normalizedId],
     queryFn: async () => {
@@ -214,9 +157,32 @@ export const usePaymentStatus = (
       return 3000
     },
   })
-  // Offline-first merge: if remote not yet available, show local; if both, prefer remote newer status
-  const data = remote.data || localPayment
-  return { ...remote, data } as any
+
+  const localPayment =
+    psPayment.active && psPayment.rows[0] ? mapRaw(psPayment.rows[0]) : null
+  const data = pickNewerPayment(remote.data, localPayment)
+
+  if (!psPayment.active) return { ...remote, data } as any
+
+  return {
+    ...remote,
+    data,
+    isLoading: remote.isLoading && !data,
+    error: remote.error,
+  } as any
+}
+
+function pickNewerPayment(
+  remote: PaymentCommand | undefined,
+  local: PaymentCommand | null,
+): PaymentCommand | undefined {
+  if (!remote) return local || undefined
+  if (!local) return remote
+  const remoteAt = Date.parse(remote.updatedAt || remote.createdAt || '')
+  const localAt = Date.parse(local.updatedAt || local.createdAt || '')
+  if (!Number.isFinite(remoteAt)) return local
+  if (!Number.isFinite(localAt)) return remote
+  return localAt > remoteAt ? local : remote
 }
 
 /** Mark a stuck pending/processing payment as failed (user gave up waiting). */

@@ -23,6 +23,11 @@ function hexToRgba(hex, alpha) {
 
 module.exports = {
   content: ['./app/**/*.{js,jsx,ts,tsx}', './components/**/*.{js,jsx,ts,tsx}'],
+  // Explicit `class` avoids react-native-css-interop's "dark mode is type
+  // 'media'" throw when Expo injects the web stylesheet after startup. The app
+  // is light-only, so no visual change; this just makes the runtime's flag
+  // consistent instead of defaulting to media.
+  darkMode: 'class',
   presets: [require('nativewind/preset')],
   theme: {
     extend: {

@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { api, ApiError } from '../../lib/api'
@@ -15,6 +16,15 @@ import type {
 import { toNumber } from '../../lib/api-dtos'
 import { useBusinessContext } from '../../contexts/BusinessContext'
 import { analyticsSnapshotKey } from './analyticsKeys'
+import {
+  buildLocalAnalyticsSummary,
+  buildLocalCategoryPerformance,
+  buildLocalExpenseSeries,
+  buildLocalSalesSeries,
+  buildLocalSalesSummary,
+  buildLocalTaxSummary,
+  usePowerSyncAnalyticsSources,
+} from './usePowerSyncAnalytics'
 
 const SNAPSHOT_CACHE_PREFIX = 'bizsawa_analytics_snapshot_'
 
@@ -206,6 +216,7 @@ export const useAnalytics = () => {
   }
   const hasBusiness = !!activeBusinessId
   const enabled = hasBusiness && !businessLoading
+  const psAnalytics = usePowerSyncAnalyticsSources(activeBusinessId || '')
 
   const fetchSnapshot = async (
     tf: Timeframe,
@@ -277,8 +288,8 @@ export const useAnalytics = () => {
   const useAnalyticsSnapshot = <T,>(
     timeframe: Timeframe = 'week',
     select?: (m?: AnalyticsSummary) => T,
-  ) =>
-    useQuery<AnalyticsSummary, Error, T>({
+  ) => {
+    const remote = useQuery<AnalyticsSummary, Error, T>({
       queryKey: analyticsSnapshotKey(timeframe, activeBusinessId),
       queryFn: ({ signal }) => (async () => {
         const snap = await fetchSnapshot(timeframe, signal)
@@ -288,7 +299,7 @@ export const useAnalytics = () => {
         return mapped
       })(),
       select,
-      enabled,
+      enabled: enabled && !psAnalytics.active,
       staleTime: SNAP_STALE[timeframe] ?? 60*1000,
       gcTime: 5*60*1000,
       refetchOnWindowFocus: true,
@@ -296,6 +307,29 @@ export const useAnalytics = () => {
       retry: (count, err: any) =>
         err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2,
     })
+
+    const local = useMemo(
+      () => buildLocalAnalyticsSummary(psAnalytics, timeframe),
+      [
+        psAnalytics.sales,
+        psAnalytics.saleLines,
+        psAnalytics.expenses,
+        psAnalytics.customers,
+        timeframe,
+      ],
+    )
+
+    if (!psAnalytics.active) return remote
+
+    return {
+      ...remote,
+      data: (select ? select(local) : local) as T,
+      isLoading: psAnalytics.isLoading,
+      isFetching: psAnalytics.isLoading,
+      error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+      refetch: async () => remote,
+    } as typeof remote
+  }
 
   const getAnalyticsSummary = (timeframe: Timeframe = 'week') =>
     useAnalyticsSnapshot(timeframe)
@@ -313,7 +347,7 @@ export const useAnalytics = () => {
     useAnalyticsSnapshot(timeframe, selectCustomers)
 
   // Legacy queries — also gated
-  const getSalesSummary = useQuery({
+  const remoteSalesSummary = useQuery({
     queryKey: ['analytics', 'sales-summary', activeBusinessId],
     queryFn: async ({ signal }) => {
       const response = await api.get<SalesSummary>('/sales/summary', {
@@ -322,12 +356,28 @@ export const useAnalytics = () => {
       })
       return response.data
     },
-    enabled,
+    enabled: enabled && !psAnalytics.active,
     retry: (count, err: any) =>
       err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2,
   })
 
-  const getCategoryPerformance = useQuery({
+  const localSalesSummary = useMemo(
+    () => buildLocalSalesSummary(psAnalytics, 'week'),
+    [psAnalytics.sales, psAnalytics.saleLines, psAnalytics.expenses, psAnalytics.customers],
+  )
+
+  const getSalesSummary = psAnalytics.active
+    ? ({
+        ...remoteSalesSummary,
+        data: localSalesSummary,
+        isLoading: psAnalytics.isLoading,
+        isFetching: psAnalytics.isLoading,
+        error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+        refetch: async () => remoteSalesSummary,
+      } as typeof remoteSalesSummary)
+    : remoteSalesSummary
+
+  const remoteCategoryPerformance = useQuery({
     queryKey: ['analytics', 'categories-legacy', activeBusinessId],
     queryFn: async ({ signal }) => {
       const [salesByProduct, expenseSummary] = await Promise.all([
@@ -350,13 +400,29 @@ export const useAnalytics = () => {
         })),
       } satisfies CategoryPerformance
     },
-    enabled,
+    enabled: enabled && !psAnalytics.active,
     retry: (count, err: any) =>
       err?.response?.status === 403 ? false : count < 2,
   })
 
-  const getSalesAnalytics = (timeframe: Timeframe = 'week') =>
-    useQuery({
+  const localCategoryPerformance = useMemo(
+    () => buildLocalCategoryPerformance(psAnalytics),
+    [psAnalytics.sales, psAnalytics.saleLines, psAnalytics.expenses, psAnalytics.customers],
+  )
+
+  const getCategoryPerformance = psAnalytics.active
+    ? ({
+        ...remoteCategoryPerformance,
+        data: localCategoryPerformance,
+        isLoading: psAnalytics.isLoading,
+        isFetching: psAnalytics.isLoading,
+        error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+        refetch: async () => remoteCategoryPerformance,
+      } as typeof remoteCategoryPerformance)
+    : remoteCategoryPerformance
+
+  const getSalesAnalytics = (timeframe: Timeframe = 'week') => {
+    const remote = useQuery({
       queryKey: ['analytics', 'sales', timeframe, activeBusinessId],
       queryFn: async ({ signal }) => {
         const response = await api.get<SalesSummary>('/sales/summary', {
@@ -371,13 +437,36 @@ export const useAnalytics = () => {
           },
         ]
       },
-      enabled,
+      enabled: enabled && !psAnalytics.active,
       retry: (count, err: any) =>
         err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2,
     })
 
-  const getExpenseAnalytics = (timeframe: Timeframe = 'week') =>
-    useQuery({
+    const local = useMemo(
+      () => buildLocalSalesSeries(psAnalytics, timeframe),
+      [
+        psAnalytics.sales,
+        psAnalytics.saleLines,
+        psAnalytics.expenses,
+        psAnalytics.customers,
+        timeframe,
+      ],
+    )
+
+    if (!psAnalytics.active) return remote
+
+    return {
+      ...remote,
+      data: local,
+      isLoading: psAnalytics.isLoading,
+      isFetching: psAnalytics.isLoading,
+      error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+      refetch: async () => remote,
+    } as typeof remote
+  }
+
+  const getExpenseAnalytics = (timeframe: Timeframe = 'week') => {
+    const remote = useQuery({
       queryKey: ['analytics', 'expenses', timeframe, activeBusinessId],
       queryFn: async ({ signal }) => {
         const response = await api.get<{ summary: CategorySummary[] }>(
@@ -390,10 +479,33 @@ export const useAnalytics = () => {
         )
         return [{ date: new Date().toISOString(), amount, revenue: amount }]
       },
-      enabled,
+      enabled: enabled && !psAnalytics.active,
       retry: (count, err: any) =>
         err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2,
     })
+
+    const local = useMemo(
+      () => buildLocalExpenseSeries(psAnalytics, timeframe),
+      [
+        psAnalytics.sales,
+        psAnalytics.saleLines,
+        psAnalytics.expenses,
+        psAnalytics.customers,
+        timeframe,
+      ],
+    )
+
+    if (!psAnalytics.active) return remote
+
+    return {
+      ...remote,
+      data: local,
+      isLoading: psAnalytics.isLoading,
+      isFetching: psAnalytics.isLoading,
+      error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+      refetch: async () => remote,
+    } as typeof remote
+  }
 
   const getAIInsights = useQuery<AIInsights>({
     queryKey: ['analytics', 'ai-insights', activeBusinessId],
@@ -423,8 +535,8 @@ export const useAnalytics = () => {
     retry: (count, err: any) => (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2),
   })
 
-  const getTaxSummary = (timeframe: Timeframe = 'month') =>
-    useQuery<TaxSummary>({
+  const getTaxSummary = (timeframe: Timeframe = 'month') => {
+    const remote = useQuery<TaxSummary>({
       queryKey: ['analytics', 'tax', timeframe, activeBusinessId],
       queryFn: async ({ signal }) => {
         const cacheKey = `${SNAPSHOT_CACHE_PREFIX}tax_${activeBusinessId}_${timeframe}`
@@ -439,10 +551,33 @@ export const useAnalytics = () => {
           throw e
         }
       },
-      enabled,
+      enabled: enabled && !psAnalytics.active,
       staleTime: 60 * 1000,
       retry: (count, err: any) => (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' ? false : err?.response?.status === 403 ? false : count < 2),
     })
+
+    const local = useMemo(
+      () => buildLocalTaxSummary(psAnalytics, timeframe) as unknown as TaxSummary,
+      [
+        psAnalytics.sales,
+        psAnalytics.saleLines,
+        psAnalytics.expenses,
+        psAnalytics.customers,
+        timeframe,
+      ],
+    )
+
+    if (!psAnalytics.active) return remote
+
+    return {
+      ...remote,
+      data: local,
+      isLoading: psAnalytics.isLoading,
+      isFetching: psAnalytics.isLoading,
+      error: psAnalytics.error ? new Error(psAnalytics.error) : null,
+      refetch: async () => remote,
+    } as typeof remote
+  }
 
   const defaultTimeframe: Timeframe = 'week'
   // Build 7-day overview from the same canonical snapshot — fixes "single bar" bug where overview previously showed one aggregated "This week" bar.

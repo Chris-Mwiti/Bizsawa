@@ -1,11 +1,7 @@
 /**
- * WatermelonDB's `experimentalRejectedIds` is `{ [tableName]: RecordId[] }`
- * (see @nozbe/watermelondb/sync `SyncRejectedIds`). The backend `/sync/push`
- * response reports the same shape under `rejected`.
- *
- * Returning this from `pushChanges` is what keeps failed records pending for retry.
- * Without it, `synchronize()` assumes every pushed record was accepted and marks
- * them all synced — silently dropping the ones the server refused.
+ * The backend `/sync/push` response reports rejected record ids per table
+ * under `rejected`. Returning this shape keeps failed records pending for
+ * retry instead of treating every pushed record as accepted.
  */
 export type RejectedIdsByTable = Record<string, string[]>
 
@@ -14,8 +10,8 @@ export type RejectedIdsByTable = Record<string, string[]>
  *
  * Tolerates the response being a raw body, an axios response, or a single/double
  * `{ data: ... }` envelope, because the API layer is inconsistent about wrapping.
- * Returns `undefined` when nothing was rejected so the caller can hand
- * WatermelonDB an explicit absence rather than an empty map.
+ * Returns `undefined` when nothing was rejected so callers can distinguish
+ * "no rejections" from an explicit empty map.
  */
 export function extractRejectedIds(response: unknown): RejectedIdsByTable | undefined {
   const body = unwrapBody(response)

@@ -48,6 +48,10 @@ func (s *Service) PushWithUser(ctx context.Context, businessID uuid.UUID, userID
 				result.Errors[table] = append(result.Errors[table], "table not syncable")
 				continue
 			}
+			if isReadOnly(table) {
+				result.Errors[table] = append(result.Errors[table], "table is read-only")
+				continue
+			}
 			s.pushCreated(pctx, tx, businessID, userID, deviceID, table, changes.Created, result)
 			s.pushUpdated(pctx, tx, businessID, userID, deviceID, table, changes.Updated, result)
 			s.pushDeleted(pctx, tx, businessID, table, changes.Deleted, result)
@@ -152,6 +156,8 @@ func (s *Service) pushCreated(ctx context.Context, tx *gorm.DB, businessID, user
 
 // pushUpdated applies version-matched edits; mismatches become same-device
 // LWW (silent) or explicit conflicts — never silent overwrites across devices.
+// PowerSync omits sync_version from PATCH payloads, so version-absent updates
+// fall back to writer-based LWW (see resolveUpdateAction).
 func (s *Service) pushUpdated(ctx context.Context, tx *gorm.DB, businessID, userID uuid.UUID, deviceID, table string, recs []map[string]any, result *PushResult) {
 	for _, rec := range recs {
 		idStr, _ := rec["id"].(string)
@@ -173,29 +179,15 @@ func (s *Service) pushUpdated(ctx context.Context, tx *gorm.DB, businessID, user
 		}
 
 		var sv int
-		if err2 := tx.Raw(fmt.Sprintf(`SELECT sync_version FROM %s WHERE id = ? AND business_id = ?`, table), id, businessID).Scan(&sv).Error; err2 != nil {
+		if err2 := tx.Raw(fmt.Sprintf(`SELECT sync_version FROM %s WHERE id = ? AND business_id = ?`, table), id, businessID).Scan(&sv).Error; err2 != nil || sv == 0 {
 			result.reject(table, idStr, fmt.Sprintf("record %s not found", idStr))
 			continue
 		}
 
 		serverVersion := sv
-		// Version mismatch: same device that wrote last wins silently
-		// (last-write-wins); anything else becomes an explicit conflict.
-		if clientVersion != serverVersion && DecideVersionMismatch(deviceID, s.recordWriter(tx, businessID, table, id)) == MismatchApply {
-			var prevStatus string
-			if table == "orders" {
-				_ = tx.Raw(`SELECT status FROM orders WHERE id = ? AND business_id = ?`, id, businessID).Scan(&prevStatus).Error
-			}
-			if s.applyUpdateWithSideEffects(ctx, tx, businessID, userID, table, rec, idStr, id, prevStatus, result) {
-				s.setWriter(tx, businessID, table, id, deviceID)
-				result.LWWApplied[table] = append(result.LWWApplied[table], idStr)
-				// Audit the silent overwrite: versions + device, for forensics.
-				_ = tx.Exec(`INSERT INTO lww_applications (business_id, table_name, record_id, device_id, client_version, server_version) VALUES (?, ?, ?, ?, ?, ?)`, businessID, table, id, deviceID, clientVersion, serverVersion).Error
-			}
-			continue
-		}
-		// If versions match → apply, else conflict
-		if clientVersion != serverVersion {
+		writerDevice := s.recordWriter(tx, businessID, table, id)
+		apply, lww := resolveUpdateAction(clientVersion, serverVersion, deviceID, writerDevice)
+		if !apply {
 			s.recordConflict(tx, businessID, deviceID, table, rec, idStr, id, clientVersion, serverVersion, result)
 			continue
 		}
@@ -204,11 +196,40 @@ func (s *Service) pushUpdated(ctx context.Context, tx *gorm.DB, businessID, user
 		if table == "orders" {
 			_ = tx.Raw(`SELECT status FROM orders WHERE id = ? AND business_id = ?`, id, businessID).Scan(&prevStatus).Error
 		}
-		// versions match → apply update, increment sync_version
 		if s.applyUpdateWithSideEffects(ctx, tx, businessID, userID, table, rec, idStr, id, prevStatus, result) {
 			s.setWriter(tx, businessID, table, id, deviceID)
+			if lww {
+				result.LWWApplied[table] = append(result.LWWApplied[table], idStr)
+				// Audit the silent overwrite: versions + device, for forensics.
+				_ = tx.Exec(`INSERT INTO lww_applications (business_id, table_name, record_id, device_id, client_version, server_version) VALUES (?, ?, ?, ?, ?, ?)`, businessID, table, id, deviceID, clientVersion, serverVersion).Error
+			}
 		}
 	}
+}
+
+// resolveUpdateAction decides how to treat a pushed update.
+//
+// PowerSync PATCH entries contain only the changed columns, so sync_version is
+// absent and clientVersion arrives as 0. In that case fall back to writer-based
+// last-write-wins: unattributed rows (seeded, REST writes, server side effects)
+// and rows last written by this device apply; rows owned by another device
+// still raise a conflict. When a version is supplied, keep strict optimistic
+// concurrency: equal versions apply, and only same-device mismatches apply as
+// LWW.
+func resolveUpdateAction(clientVersion, serverVersion int, clientDevice, writerDevice string) (apply, lww bool) {
+	if clientVersion == 0 {
+		if writerDevice == "" || writerDevice == clientDevice {
+			return true, true
+		}
+		return false, false
+	}
+	if clientVersion == serverVersion {
+		return true, false
+	}
+	if DecideVersionMismatch(clientDevice, writerDevice) == MismatchApply {
+		return true, true
+	}
+	return false, false
 }
 
 // recordConflict persists the version-mismatch row the user resolves on /sync-conflicts.

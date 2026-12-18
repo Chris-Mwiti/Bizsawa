@@ -20,6 +20,7 @@ type Config struct {
 	JWT             JWTConfig
 	Google          GoogleConfig
 	Clerk           ClerkConfig
+	PowerSync       PowerSyncConfig
 	MCP             MCPConfig
 	WhatsApp        WhatsAppConfig
 	Crypto          CryptoConfig
@@ -27,6 +28,16 @@ type Config struct {
 	PesaCast        PesaCastConfig
 	Email           EmailConfig
 	Observability   ObservabilityConfig
+	AppUpdate       AppUpdateConfig
+}
+
+// AppUpdateConfig controls the mobile minimum-version gate served at
+// GET /api/v1/app-config. Empty MinSupportedVersion disables the gate.
+type AppUpdateConfig struct {
+	MinSupportedVersion string
+	LatestVersion       string
+	StoreURL            string
+	Message             string
 }
 
 type DatabaseConfig struct {
@@ -89,6 +100,19 @@ type ClerkConfig struct {
 	PublishableKey string
 	SecretKey      string
 	JWKSURL        string // e.g. https://your-instance.clerk.accounts.dev/.well-known/jwks.json
+}
+
+// PowerSyncConfig configures the backend's PowerSync auth bridge (Option A).
+// The backend mints short-lived HS256 tokens carrying business_id; the
+// self-hosted PowerSync service verifies them with the same base64url key in
+// client_auth.jwks.
+type PowerSyncConfig struct {
+	JWTSigningKey string // base64url-encoded HMAC key (raw strings are also accepted)
+	JWTKeyID      string // kid matching client_auth.jwks in the PowerSync service config
+	JWTIssuer     string
+	JWTAudience   string
+	JWTTTL        time.Duration
+	URL           string // public PowerSync endpoint returned to clients
 }
 
 type MpesaConfig struct {
@@ -202,6 +226,14 @@ func Load() Config {
 			SecretKey:      env("CLERK_SECRET_KEY", ""),
 			JWKSURL:        env("CLERK_JWKS_URL", ""),
 		},
+		PowerSync: PowerSyncConfig{
+			JWTSigningKey: env("POWERSYNC_JWT_SIGNING_KEY", "powersync-dev-only-key-32-bytes!!"),
+			JWTKeyID:      env("POWERSYNC_JWT_KEY_ID", "powersync-dev"),
+			JWTIssuer:     env("POWERSYNC_JWT_ISSUER", env("JWT_ISSUER", "bizsawa")),
+			JWTAudience:   env("POWERSYNC_JWT_AUDIENCE", "powersync"),
+			JWTTTL:        durationEnv("POWERSYNC_JWT_TTL", 15*time.Minute),
+			URL:           env("POWERSYNC_URL", "http://localhost:8090"),
+		},
 		MCP: MCPConfig{
 			Addr:                  env("MCP_ADDR", ":5574"),
 			PublicURL:             env("MCP_PUBLIC_URL", "http://localhost:5574"),
@@ -249,6 +281,12 @@ func Load() Config {
 			ResendAPIKey: env("RESEND_API_KEY", ""),
 			FromEmail:    env("EMAIL_FROM_ADDRESS", env("RESEND_FROM_EMAIL", "noreply@bizsawa.com")),
 			FromName:     env("EMAIL_FROM_NAME", "BizSawa"),
+		},
+		AppUpdate: AppUpdateConfig{
+			MinSupportedVersion: env("APP_MIN_SUPPORTED_VERSION", ""),
+			LatestVersion:       env("APP_LATEST_VERSION", ""),
+			StoreURL:            env("APP_STORE_URL", "https://play.google.com/store/apps/details?id=com.bizsawa.mobile"),
+			Message:             env("APP_UPDATE_MESSAGE", "Please update BizSawa to continue."),
 		},
 		Observability: ObservabilityConfig{
 			Enabled:           boolEnv("OTEL_ENABLED", true),
