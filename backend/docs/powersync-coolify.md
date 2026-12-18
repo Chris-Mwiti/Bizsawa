@@ -101,10 +101,22 @@ The labels vary slightly by Coolify version, but the flow is:
    server first so Let's Encrypt can validate it.
 6. **Smoke test.** `curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness`.
 
-If `powersync-init` cannot resolve the Postgres host, use the Postgres
-resource's internal URL host; if it still fails, make sure the Compose resource
-is attached to the same Docker network as the Postgres container in Coolify
-(Network settings), or use the Postgres public endpoint with TLS.
+If `powersync-init` exits with code 2, read its container logs (Coolify Logs ->
+`powersync-init`, or `docker logs <container>`). A common cause is pasting the
+whole Coolify internal URL into `POWERSYNC_DB_HOST`: it must be the **hostname
+only**. Split `postgres://user:pass@host:5432/db` into:
+
+```env
+POWERSYNC_DB_HOST=host
+POWERSYNC_DB_PORT=5432
+POWERSYNC_DB_NAME=db
+POWERSYNC_DB_ADMIN_USER=user
+POWERSYNC_DB_ADMIN_PASSWORD=pass
+```
+
+If it cannot resolve the hostname, attach the Compose resource to the same
+Docker network as the Postgres container in Coolify, or use the Postgres public
+endpoint with TLS.
 
 `listen_addresses = '*'` exposes Postgres on the container's interfaces. Keep
 it on the private Docker network (or restrict with firewall rules) and use
