@@ -73,6 +73,39 @@ SHOW max_slot_wal_keep_size; -- 4GB
 This is a database restart. Schedule it; it is the only step that can briefly
 interrupt the existing API.
 
+### Coolify panel walkthrough (PowerSync resource)
+
+The labels vary slightly by Coolify version, but the flow is:
+
+1. **Collect the Postgres connection details.** Open your project's Postgres
+   resource and copy the internal host/URL, port, database name and admin
+   credentials. On the same server the internal host is usually the database
+   container name (for example `postgresql-xxxx`), not `localhost`.
+2. **Add the resource.** Project -> Production -> **+ Add Resource** ->
+   **Docker Compose** (Git-based). Select the BizSawa repository and the
+   deployment branch, **Base Directory** `/backend`, **Docker Compose File**
+   `docker-compose.powersync.yml`. For a private repository, add the GitHub
+   App/deploy key first.
+3. **Environment Variables.** Open the resource's Environment Variables tab
+   (bulk/developer edit if available) and paste the contents of
+   `backend/.env.powersync.prod.example`. Fill in the Postgres host and admin
+   credentials, the new replication password, the shared JWT key and the admin
+   API token. For the internal Coolify Postgres keep
+   `POWERSYNC_DATA_SSLMODE=disable` unless you enabled TLS. Save.
+4. **Deploy.** Click **Deploy**. Open **Logs** for `powersync-init` and wait for
+   it to exit successfully; it creates the role, publication and storage
+   database. Then check that `powersync` is running and healthy.
+5. **Domain.** In the resource's **Domains** tab (or the `powersync` service
+   settings) add `sync-bizsawa.chrismwiti.me`, service `powersync`, container
+   port `8080`, and enable HTTPS. Create the DNS A/AAAA record to the Coolify
+   server first so Let's Encrypt can validate it.
+6. **Smoke test.** `curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness`.
+
+If `powersync-init` cannot resolve the Postgres host, use the Postgres
+resource's internal URL host; if it still fails, make sure the Compose resource
+is attached to the same Docker network as the Postgres container in Coolify
+(Network settings), or use the Postgres public endpoint with TLS.
+
 `listen_addresses = '*'` exposes Postgres on the container's interfaces. Keep
 it on the private Docker network (or restrict with firewall rules) and use
 strong passwords; do not expose port 5432 publicly. Monitor
