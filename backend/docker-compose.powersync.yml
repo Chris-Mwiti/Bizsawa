@@ -13,7 +13,10 @@ name: bizsawa-powersync
 
 services:
   powersync-init:
-    image: postgres:16-alpine
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile.powersync-init
     restart: "no"
     environment:
       PGHOST: ${POWERSYNC_DB_HOST:?set POWERSYNC_DB_HOST}
@@ -24,8 +27,6 @@ services:
       POWERSYNC_DB_USER: ${POWERSYNC_DB_USER:-powersync_role}
       POWERSYNC_DB_PASSWORD: ${POWERSYNC_DB_PASSWORD:?set POWERSYNC_DB_PASSWORD}
       POWERSYNC_DB_NAME: ${POWERSYNC_DB_NAME:-bizsawa}
-    volumes:
-      - ./scripts/powersync-init.sql:/powersync-init.sql:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -36,7 +37,12 @@ services:
           -f /powersync-init.sql
 
   powersync:
-    image: journeyapps/powersync-service:${POWERSYNC_IMAGE_TAG:-1.28.3}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: powersync/Dockerfile
+      args:
+        POWERSYNC_IMAGE_TAG: ${POWERSYNC_IMAGE_TAG:-1.28.3}
     command: ["start", "-r", "unified"]
     restart: unless-stopped
     depends_on:
@@ -64,8 +70,6 @@ services:
       # Must match POWERSYNC_JWT_SIGNING_KEY and POWERSYNC_JWT_KEY_ID on the API.
       PS_JWT_SIGNING_KEY: ${POWERSYNC_JWT_SIGNING_KEY:?set POWERSYNC_JWT_SIGNING_KEY}
       PS_API_TOKEN: ${POWERSYNC_API_TOKEN:?set POWERSYNC_API_TOKEN}
-    volumes:
-      - ./powersync:/config:ro
     ports:
       # Coolify/Traefik should proxy the public HTTPS domain to 8080.
       - "${POWERSYNC_HOST_PORT:-8080}:8080"

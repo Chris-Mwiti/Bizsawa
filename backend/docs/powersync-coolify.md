@@ -9,6 +9,8 @@ Files:
 
 - `backend/docker-compose.powersync.yml` — PowerSync + one-shot Postgres bootstrap.
 - `backend/.env.powersync.prod.example` — environment template.
+- `backend/powersync/Dockerfile` — builds the PowerSync image with the production configs baked in.
+- `backend/scripts/Dockerfile.powersync-init` — builds the init image with the bootstrap SQL baked in.
 - `backend/powersync/service.prod.yaml` — PowerSync service config (`kid: powersync-prod`).
 - `backend/powersync/sync-config.yaml` — sync rules (role-scoped).
 - `backend/scripts/powersync-init.sql` — creates the replication role, publication and storage DB.
@@ -133,6 +135,15 @@ attach the PowerSync resource to the Postgres network (or use the Postgres
 public endpoint with TLS). Block inbound `5432` at the host firewall/security
 group so Postgres is never reachable from the internet.
 
+If `powersync-init` exits with code 1, it could not read `/powersync-init.sql`.
+The SQL and PowerSync configs are baked into the images built from
+`backend/scripts/Dockerfile.powersync-init` and `backend/powersync/Dockerfile`.
+Do not add repo-file bind mounts (`./scripts/...`, `./powersync/...`) back to the
+compose file: Coolify runs `docker compose` inside a build container, and a
+host-side bind mount to a path that is not on the host Docker daemon leaves the
+container with an empty directory instead of the file. Rebase onto the commit
+containing the Dockerfiles and redeploy.
+
 If `powersync-init` exits with code 2, read its container logs (Coolify Logs ->
 `powersync-init`, or `docker logs <container>`). A common cause is pasting the
 whole Coolify internal URL into `POWERSYNC_DB_HOST`: it must be the **hostname
@@ -190,7 +201,8 @@ Keep the JWT key out of git. The API and PowerSync must use the **same** value.
      `powersync_storage` database (the admin user works on Compose/Coolify).
    - `POWERSYNC_JWT_SIGNING_KEY`: the shared key from step 2.
    - `POWERSYNC_API_TOKEN`: the admin token from step 2.
-   - `POWERSYNC_IMAGE_TAG=1.28.3` (pin it; do not use `latest`).
+   - `POWERSYNC_IMAGE_TAG=1.28.3` (Docker build arg for the PowerSync image; pin
+     it and do not use `latest`).
 3. Add a Coolify domain for the `powersync` service on container port `8080`
    and enable HTTPS. Set the API's `POWERSYNC_URL` to that `https://` URL.
 4. If the database hostname is only resolvable on an internal Docker network,
