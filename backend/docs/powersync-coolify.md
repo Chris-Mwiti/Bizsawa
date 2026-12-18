@@ -101,6 +101,38 @@ The labels vary slightly by Coolify version, but the flow is:
    server first so Let's Encrypt can validate it.
 6. **Smoke test.** `curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness`.
 
+### Network isolation
+
+Keep Postgres off the public internet and put PowerSync on the same private
+Docker network:
+
+- **Simplest (Coolify's shared network):** open the PowerSync Compose resource
+  -> **Network** / **Advanced** -> **Connect to Predefined Network** -> `coolify`
+  (the network the Postgres container already uses), then redeploy. Do not
+  publish a host port for Postgres. Only the `powersync` service should get a
+  public HTTPS domain on port `8080`.
+- **Stricter (dedicated network):**
+  1. On the Coolify server: `docker network create bizsawa-private`
+  2. Attach both the Postgres resource and the PowerSync Compose resource to
+     `bizsawa-private` (Coolify Network/Advanced -> Connect to Predefined
+     Network).
+  3. Use the Postgres container name as `POWERSYNC_DB_HOST`.
+  4. Keep `POWERSYNC_DATA_SSLMODE=disable` / `POWERSYNC_STORAGE_SSLMODE=disable`
+     only because traffic stays on the private network; use `require` if the
+     database is remote/TLS.
+
+Verify both containers are on the same network:
+
+```bash
+docker network inspect coolify --format '{{range .Containers}}{{.Name}} {{end}}'
+docker exec <powersync-container> getent hosts <postgres-container>
+```
+
+If the hostname does not resolve, the containers are not on the same network;
+attach the PowerSync resource to the Postgres network (or use the Postgres
+public endpoint with TLS). Block inbound `5432` at the host firewall/security
+group so Postgres is never reachable from the internet.
+
 If `powersync-init` exits with code 2, read its container logs (Coolify Logs ->
 `powersync-init`, or `docker logs <container>`). A common cause is pasting the
 whole Coolify internal URL into `POWERSYNC_DB_HOST`: it must be the **hostname
