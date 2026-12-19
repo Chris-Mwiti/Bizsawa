@@ -1,0 +1,9 @@
+# One-shot PowerSync Postgres bootstrap image.
+#
+# The SQL is copied into the image instead of bind-mounted from the repo: in
+# Coolify the Compose CLI runs inside a build container, so a relative bind
+# mount can resolve to a non-existent host path (and Docker creates an empty
+# directory), making psql fail with "Is a directory".
+FROM postgres:16-alpine
+
+COPY scripts/powersync-init.sql /powersync-init.sql

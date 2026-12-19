@@ -9,6 +9,8 @@ Files:
 
 - `backend/docker-compose.powersync.yml` — PowerSync + one-shot Postgres bootstrap.
 - `backend/.env.powersync.prod.example` — environment template.
+- `backend/powersync/Dockerfile` — builds the PowerSync image with the production configs baked in.
+- `backend/scripts/Dockerfile.powersync-init` — builds the init image with the bootstrap SQL baked in.
 - `backend/powersync/service.prod.yaml` — PowerSync service config (`kid: powersync-prod`).
 - `backend/powersync/sync-config.yaml` — sync rules (role-scoped).
 - `backend/scripts/powersync-init.sql` — creates the replication role, publication and storage DB.
@@ -73,6 +75,92 @@ SHOW max_slot_wal_keep_size; -- 4GB
 This is a database restart. Schedule it; it is the only step that can briefly
 interrupt the existing API.
 
+### Coolify panel walkthrough (PowerSync resource)
+
+The labels vary slightly by Coolify version, but the flow is:
+
+1. **Collect the Postgres connection details.** Open your project's Postgres
+   resource and copy the internal host/URL, port, database name and admin
+   credentials. On the same server the internal host is usually the database
+   container name (for example `postgresql-xxxx`), not `localhost`.
+2. **Add the resource.** Project -> Production -> **+ Add Resource** ->
+   **Docker Compose** (Git-based). Select the BizSawa repository and the
+   deployment branch, **Base Directory** `/backend`, **Docker Compose File**
+   `docker-compose.powersync.yml`. For a private repository, add the GitHub
+   App/deploy key first.
+3. **Environment Variables.** Open the resource's Environment Variables tab
+   (bulk/developer edit if available) and paste the contents of
+   `backend/.env.powersync.prod.example`. Fill in the Postgres host and admin
+   credentials, the new replication password, the shared JWT key and the admin
+   API token. For the internal Coolify Postgres keep
+   `POWERSYNC_DATA_SSLMODE=disable` unless you enabled TLS. Save.
+4. **Deploy.** Click **Deploy**. Open **Logs** for `powersync-init` and wait for
+   it to exit successfully; it creates the role, publication and storage
+   database. Then check that `powersync` is running and healthy.
+5. **Domain.** In the resource's **Domains** tab (or the `powersync` service
+   settings) add `sync-bizsawa.chrismwiti.me`, service `powersync`, container
+   port `8080`, and enable HTTPS. Create the DNS A/AAAA record to the Coolify
+   server first so Let's Encrypt can validate it.
+6. **Smoke test.** `curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness`.
+
+### Network isolation
+
+Keep Postgres off the public internet and put PowerSync on the same private
+Docker network:
+
+- **Simplest (Coolify's shared network):** open the PowerSync Compose resource
+  -> **Network** / **Advanced** -> **Connect to Predefined Network** -> `coolify`
+  (the network the Postgres container already uses), then redeploy. Do not
+  publish a host port for Postgres. Only the `powersync` service should get a
+  public HTTPS domain on port `8080`.
+- **Stricter (dedicated network):**
+  1. On the Coolify server: `docker network create bizsawa-private`
+  2. Attach both the Postgres resource and the PowerSync Compose resource to
+     `bizsawa-private` (Coolify Network/Advanced -> Connect to Predefined
+     Network).
+  3. Use the Postgres container name as `POWERSYNC_DB_HOST`.
+  4. Keep `POWERSYNC_DATA_SSLMODE=disable` / `POWERSYNC_STORAGE_SSLMODE=disable`
+     only because traffic stays on the private network; use `require` if the
+     database is remote/TLS.
+
+Verify both containers are on the same network:
+
+```bash
+docker network inspect coolify --format '{{range .Containers}}{{.Name}} {{end}}'
+docker exec <powersync-container> getent hosts <postgres-container>
+```
+
+If the hostname does not resolve, the containers are not on the same network;
+attach the PowerSync resource to the Postgres network (or use the Postgres
+public endpoint with TLS). Block inbound `5432` at the host firewall/security
+group so Postgres is never reachable from the internet.
+
+If `powersync-init` exits with code 1, it could not read `/powersync-init.sql`.
+The SQL and PowerSync configs are baked into the images built from
+`backend/scripts/Dockerfile.powersync-init` and `backend/powersync/Dockerfile`.
+Do not add repo-file bind mounts (`./scripts/...`, `./powersync/...`) back to the
+compose file: Coolify runs `docker compose` inside a build container, and a
+host-side bind mount to a path that is not on the host Docker daemon leaves the
+container with an empty directory instead of the file. Rebase onto the commit
+containing the Dockerfiles and redeploy.
+
+If `powersync-init` exits with code 2, read its container logs (Coolify Logs ->
+`powersync-init`, or `docker logs <container>`). A common cause is pasting the
+whole Coolify internal URL into `POWERSYNC_DB_HOST`: it must be the **hostname
+only**. Split `postgres://user:pass@host:5432/db` into:
+
+```env
+POWERSYNC_DB_HOST=host
+POWERSYNC_DB_PORT=5432
+POWERSYNC_DB_NAME=db
+POWERSYNC_DB_ADMIN_USER=user
+POWERSYNC_DB_ADMIN_PASSWORD=pass
+```
+
+If it cannot resolve the hostname, attach the Compose resource to the same
+Docker network as the Postgres container in Coolify, or use the Postgres public
+endpoint with TLS.
+
 `listen_addresses = '*'` exposes Postgres on the container's interfaces. Keep
 it on the private Docker network (or restrict with firewall rules) and use
 strong passwords; do not expose port 5432 publicly. Monitor
@@ -113,7 +201,8 @@ Keep the JWT key out of git. The API and PowerSync must use the **same** value.
      `powersync_storage` database (the admin user works on Compose/Coolify).
    - `POWERSYNC_JWT_SIGNING_KEY`: the shared key from step 2.
    - `POWERSYNC_API_TOKEN`: the admin token from step 2.
-   - `POWERSYNC_IMAGE_TAG=1.28.3` (pin it; do not use `latest`).
+   - `POWERSYNC_IMAGE_TAG=1.28.3` (Docker build arg for the PowerSync image; pin
+     it and do not use `latest`).
 3. Add a Coolify domain for the `powersync` service on container port `8080`
    and enable HTTPS. Set the API's `POWERSYNC_URL` to that `https://` URL.
 4. If the database hostname is only resolvable on an internal Docker network,
