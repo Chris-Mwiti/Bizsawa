@@ -70,9 +70,11 @@ services:
       # Must match POWERSYNC_JWT_SIGNING_KEY and POWERSYNC_JWT_KEY_ID on the API.
       PS_JWT_SIGNING_KEY: ${POWERSYNC_JWT_SIGNING_KEY:?set POWERSYNC_JWT_SIGNING_KEY}
       PS_API_TOKEN: ${POWERSYNC_API_TOKEN:?set POWERSYNC_API_TOKEN}
-    ports:
-      # Coolify/Traefik should proxy the public HTTPS domain to 8080.
-      - "${POWERSYNC_HOST_PORT:-8080}:8080"
+    # Coolify's proxy reaches this container over the Compose network. Do not
+    # publish a host port: 8080 is commonly already taken on the host, and the
+    # proxy only needs the internal container port.
+    expose:
+      - "8080"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/probes/liveness').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s

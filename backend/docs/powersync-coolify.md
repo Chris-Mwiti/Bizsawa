@@ -100,7 +100,9 @@ The labels vary slightly by Coolify version, but the flow is:
 5. **Domain.** In the resource's **Domains** tab (or the `powersync` service
    settings) add `sync-bizsawa.chrismwiti.me`, service `powersync`, container
    port `8080`, and enable HTTPS. Create the DNS A/AAAA record to the Coolify
-   server first so Let's Encrypt can validate it.
+   server first so Let's Encrypt can validate it. The `8080` is the **internal
+   container port**; Coolify's proxy routes to it over the Compose network. Do
+   not add a host `ports:` mapping for it.
 6. **Smoke test.** `curl -fsS https://sync-bizsawa.chrismwiti.me/probes/liveness`.
 
 ### Network isolation
@@ -156,6 +158,15 @@ POWERSYNC_DB_NAME=db
 POWERSYNC_DB_ADMIN_USER=user
 POWERSYNC_DB_ADMIN_PASSWORD=pass
 ```
+
+If the deployment fails with `Bind for 0.0.0.0:8080 failed: port is already
+allocated`, the Compose file is publishing a host port. PowerSync does not need
+one: Coolify's proxy routes the domain to the container on port `8080`. Remove
+`ports:` from the `powersync` service and keep only `expose: ["8080"]`, then
+redeploy. For an immediate workaround before merging that change, set
+`POWERSYNC_HOST_PORT` to a free port (for example `18080`) in the Coolify
+environment. To see what currently holds `8080`, run `ss -ltnp | grep :8080` or
+`docker ps --format '{{.Names}} {{.Ports}}' | grep 8080`.
 
 If it cannot resolve the hostname, attach the Compose resource to the same
 Docker network as the Postgres container in Coolify, or use the Postgres public
